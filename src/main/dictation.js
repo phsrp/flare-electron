@@ -71,8 +71,12 @@ async function setup(modelName, onProgress = () => {}) {
     await download(asset.browser_download_url, zip, (p) => onProgress({ step: 'Downloading Whisper engine', progress: p }));
     fs.rmSync(ENGINE_DIR(), { recursive: true, force: true });
     fs.mkdirSync(ENGINE_DIR(), { recursive: true });
-    // Windows 10+ ships bsdtar, which unpacks .zip files.
-    await new Promise((r, j) => execFile('tar.exe', ['-xf', zip, '-C', ENGINE_DIR()], { windowsHide: true }, (e) => (e ? j(e) : r())));
+    // Windows 10+ ships bsdtar, which unpacks .zip files. Use its full path: other tars on PATH
+    // (e.g. Git's GNU tar) can't read zips and treat "C:" as a remote host.
+    const tar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+    await new Promise((r, j) =>
+      execFile(tar, ['-xf', zip, '-C', ENGINE_DIR()], { windowsHide: true }, (e, _out, stderr) => (e ? j(new Error("Couldn't unpack Whisper: " + String(stderr || e.message).trim().split('\n').pop())) : r()))
+    );
     fs.rmSync(zip, { force: true });
     if (!enginePath()) throw new Error('The Whisper download did not contain whisper-cli.exe.');
   }
@@ -115,7 +119,7 @@ function transcribe(wavBuffer, { modelName, language = 'auto', prompt = '' } = {
 const CLEANUP_SYSTEM = `You turn dictated speech into the text the speaker meant to type.
 
 - Output only the final text: no quotes, labels or commentary.
-- Remove filler words (um, uh, like, you know, I mean) and false starts.
+- Remove only filler sounds and verbal tics (um, uh, erm, filler "like", "you know") and false starts. Keep words that carry meaning or tone, such as "I think", "maybe", "actually" or "so".
 - Apply spoken self-corrections: "meet at 5, no wait, 6" becomes "meet at 6".
 - Fix punctuation, capitalization and obvious mis-hearings. Otherwise keep the speaker's own words, tone and language; don't rephrase, shorten or add anything.
 - Turn spoken formatting into formatting: "new line", "new paragraph", "bullet point", "question mark".
