@@ -15,6 +15,8 @@ try {
 
   const RECT = koffi.struct('RECT', { left: 'long', top: 'long', right: 'long', bottom: 'long' });
   const EnumProc = koffi.proto('bool __stdcall EnumWindowsProc(intptr_t hwnd, intptr_t lParam)');
+  const KBD = koffi.struct('KBDLLHOOKSTRUCT', { vkCode: 'uint32', scanCode: 'uint32', flags: 'uint32', time: 'uint32', extra: 'uintptr_t' });
+  koffi.proto('intptr_t __stdcall LowLevelKeyboardProc(int nCode, uintptr_t wParam, void *lParam)');
 
   W = {
     GetForegroundWindow: user32.func('intptr_t __stdcall GetForegroundWindow()'),
@@ -36,6 +38,12 @@ try {
     keybd_event: user32.func('void __stdcall keybd_event(uint8_t vk, uint8_t scan, uint32_t flags, uintptr_t extra)'),
     GetAsyncKeyState: user32.func('int16_t __stdcall GetAsyncKeyState(int vk)'),
     LockWorkStation: user32.func('bool __stdcall LockWorkStation()'),
+    SetWindowsHookExW: user32.func('intptr_t __stdcall SetWindowsHookExW(int idHook, LowLevelKeyboardProc *proc, intptr_t hmod, uint32_t thread)'),
+    UnhookWindowsHookEx: user32.func('bool __stdcall UnhookWindowsHookEx(intptr_t hhk)'),
+    CallNextHookEx: user32.func('intptr_t __stdcall CallNextHookEx(intptr_t hhk, int nCode, uintptr_t wParam, void *lParam)'),
+    GetModuleHandleW: kernel32.func('intptr_t __stdcall GetModuleHandleW(const char16_t *name)'),
+    decodeKbd: (p) => koffi.decode(p, KBD),
+    registerKeyProc: (fn) => koffi.register(fn, koffi.pointer('LowLevelKeyboardProc')),
     DwmGetWindowAttributeRect: dwmapi.func('long __stdcall DwmGetWindowAttribute(intptr_t hwnd, uint32_t attr, _Out_ RECT *rect, uint32_t size)'),
     DwmSetWindowAttributeInt: dwmapi.func('long __stdcall DwmSetWindowAttribute(intptr_t hwnd, uint32_t attr, const int *value, uint32_t size)'),
     DwmGetWindowAttributeInt: dwmapi.func('long __stdcall DwmGetWindowAttribute(intptr_t hwnd, uint32_t attr, _Out_ int *value, uint32_t size)'),
@@ -188,6 +196,37 @@ function disableTransitions(hwnd) {
   }
 }
 
+// Low-level keyboard hook that can swallow keys (uiohook can only watch them).
+// onKey({ vk, down, injected }) returns true to block the key from reaching Windows and other apps.
+// Runs on the main thread's message loop, so the callback must stay tiny.
+function keyHook(onKey) {
+  if (!k) return null;
+  let hhk = 0;
+  const proc = W.registerKeyProc((nCode, wParam, lParam) => {
+    if (nCode === 0) {
+      try {
+        const e = W.decodeKbd(lParam);
+        const down = wParam === 0x100 || wParam === 0x104;
+        if (onKey({ vk: e.vkCode, down, injected: !!(e.flags & 0x10) })) return 1;
+      } catch {}
+    }
+    return W.CallNextHookEx(hhk, nCode, wParam, lParam);
+  });
+  hhk = W.SetWindowsHookExW(13 /* WH_KEYBOARD_LL */, proc, W.GetModuleHandleW(null), 0);
+  if (!hhk) return null;
+  return () => W.UnhookWindowsHookEx(hhk);
+}
+
+// Windows 11 rounded corners for a frameless window (DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND).
+function roundCorners(hwnd) {
+  if (!k) return false;
+  try {
+    return W.DwmSetWindowAttributeInt(hwnd, 33, [2], 4) === 0;
+  } catch {
+    return false;
+  }
+}
+
 function visibleRect(hwnd) {
   const { ext } = frame(hwnd);
   return { x: ext.left, y: ext.top, width: ext.right - ext.left, height: ext.bottom - ext.top };
@@ -219,5 +258,5 @@ function emptyRecycleBin() {
 module.exports = {
   available, VK, tap, combo, paste, copy, releaseModifiers,
   foreground, focus, title, listWindows, place, visibleRect, show, closeWindow,
-  lock, sleep, emptyRecycleBin, processPath, disableTransitions,
+  lock, sleep, emptyRecycleBin, processPath, disableTransitions, roundCorners, keyHook,
 };

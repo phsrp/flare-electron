@@ -10,6 +10,7 @@
     ['general', 'General', 'Settings'],
     ['ai', 'AI', 'Sparkles'],
     ['clipboard', 'Clipboard', 'Clipboard'],
+    ['dictation', 'Dictation', 'Mic'],
     ['extensions', 'Extensions', 'Blocks'],
     ['advanced', 'Advanced', 'Wrench'],
   ];
@@ -61,7 +62,10 @@
     general: (s) =>
       row('Flare Hotkey', hotkey('hotkey', s.hotkey).replace('<input', s.winKeyOpens !== false ? '<input disabled' : '<input'), `<span id="hotkey-info">${hotkeyInfo(s)}</span>`) +
       row('Windows Key', check('winKeyOpens', s.winKeyOpens !== false, 'Tap the Windows key to open Flare instead of Start'), 'Win + other keys (Win+E, Win+L, Win+Tab…) keep working. Use Ctrl+Esc or the “Open Start Menu” command for the real Start menu.') +
+      row('Win + V', check('winVClipboard', s.winVClipboard !== false, "Open Flare Clipboard History instead of Windows'")) +
+      row('Win + H', check('winHDictation', s.winHDictation !== false, 'Start Flare Dictation instead of Windows voice typing'), "When Flare isn't running, Windows' own Win+V and Win+H work as usual.") +
       row('Appearance', select('theme', s.theme, [['system', 'Follow Windows'], ['dark', 'Dark'], ['light', 'Light']])) +
+      row('Liquid Glass', check('glass', s.glass, 'See-through frosted glass window'), 'Your desktop shows through, blurred. Works with dark and light. Flare reopens for a moment when you switch it.') +
       row('Accent Color', `<input data-set="accent" type="color" value="${F.esc(s.accent || '#ff6363')}"/>`) +
       row('Startup', check('launchAtLogin', s.launchAtLogin, 'Launch Flare when you sign in')) +
       row('Pop to Root Search', select('popToRootSeconds', s.popToRootSeconds, [[0, 'Immediately'], [30, 'After 30 seconds'], [90, 'After 90 seconds'], [600, 'After 10 minutes'], [-1, 'Never']]), 'When reopening Flare, go back to root search after this much time.') +
@@ -78,10 +82,46 @@
         row('Quick AI Model', select('quickAiModel', s.quickAiModel, [['', 'Same as default'], ...models.map((m) => [m.value, m.title])]), 'Used when you press Tab in root search. A fast model feels snappiest.') +
         row('Thinking Effort', select('aiEffort', s.aiEffort, [['low', 'Low — fastest'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max — slowest, most thorough']]), 'Claude only. Higher effort thinks longer before answering.') +
         row('Web Search', check('aiWebSearch', s.aiWebSearch, 'Let AI search the web by default (Claude web search / Gemini Google Search)'), 'Can also be toggled per chat with Ctrl+Shift+W.') +
-        row('Custom Instructions', `<textarea data-set="aiSystemPrompt" rows="4" placeholder="e.g. I'm a student. Keep answers short and use metric units.">${F.esc(s.aiSystemPrompt || '')}</textarea>`, 'Added to every Quick AI and chat conversation.')
+        row('Custom Instructions', `<textarea data-set="aiSystemPrompt" rows="4" placeholder="e.g. I'm a student. Keep answers short and use metric units.">${F.esc(s.aiSystemPrompt || '')}</textarea>`, 'Added to every Quick AI and chat conversation.') +
+        row(
+          'MCP Servers',
+          `<textarea data-set="mcpServers" rows="7" spellcheck="false" style="font-family:Consolas,monospace;font-size:12px" placeholder='{
+  "mcpServers": {
+    "files": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\\\Users\\\\you\\\\Documents"] }
+  }
+}'>${F.esc(s.mcpServers || '')}</textarea> ${button('testMcp', 'Test Servers')}<div id="mcp-status" class="form-info"></div>`,
+          'Same format as Claude Desktop. Type <b>@name</b> in AI Chat or Quick AI to give Claude that server’s tools (Claude models only). Tools that only read run on their own; anything that could change something asks you first.'
+        )
       );
     },
 
+    dictation: (s) => {
+      const claudeModels = F.modelOptions ? F.modelOptions().filter((o) => String(o.value).startsWith('claude')).map((o) => [o.value, o.title]) : [];
+      if (!claudeModels.some(([v]) => v === 'claude-haiku-5-5')) claudeModels.unshift(['claude-haiku-5-5', 'Claude Haiku 5.5']);
+      return (
+        row('Status', `<div id="dict-status" class="form-info" style="margin:7px 0 0">Checking…</div><div id="dict-progress" class="form-info"></div>`) +
+        row('How to Use', `<div class="form-info" style="margin-top:7px">Hold <b>Ctrl + Win</b> and talk, then let go. Or press <b>Win + H</b> to start and again to stop. <b>Esc</b> cancels.<br>Your words are typed into whatever app you're using.</div>`) +
+        row('Hold to Talk', check('dictationHold', s.dictationHold !== false, 'Hold Ctrl + Win to dictate')) +
+        row(
+          'Speech Model',
+          select('dictationModel', s.dictationModel || 'base.en', [
+            ['base.en', 'Base · English · fast (148 MB)'],
+            ['small.en', 'Small · English · more accurate (488 MB)'],
+            ['base', 'Base · any language · fast (148 MB)'],
+            ['large-v3-turbo-q5_0', 'Large v3 Turbo · any language · best (574 MB)'],
+          ]),
+          'Whisper runs on this PC: your voice never leaves it. A new model downloads once when you pick it.'
+        ) +
+        row(
+          'Language',
+          select('dictationLanguage', s.dictationLanguage || 'auto', [['auto', 'Detect automatically'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['it', 'Italian'], ['pt', 'Portuguese'], ['nl', 'Dutch'], ['ja', 'Japanese'], ['zh', 'Chinese'], ['ko', 'Korean'], ['hi', 'Hindi'], ['ms', 'Malay'], ['id', 'Indonesian'], ['ta', 'Tamil']]),
+          'Only used by the "any language" models.'
+        ) +
+        row('Claude Cleanup', check('dictationCleanup', s.dictationCleanup !== false, 'Let Claude remove ums, fix punctuation and apply "no wait, I meant…"'), 'Sends the text (not your voice) to Claude. Without a working Claude key the raw text is typed.') +
+        row('Cleanup Model', select('dictationCleanupModel', s.dictationCleanupModel || 'claude-haiku-5-5', claudeModels.length ? claudeModels : [['claude-haiku-5-5', 'Claude Haiku 5.5']]), 'Haiku is the fastest and cheapest, and plenty for this.') +
+        row('Dictionary', `<textarea data-set="dictationWords" data-list="1" rows="3" placeholder="Flare&#10;Counter-Strike&#10;your friends' names">${F.esc((s.dictationWords || []).join('\n'))}</textarea>`, 'One per line. Names and words Whisper and Claude should spell exactly like this.')
+      );
+    },
     clipboard: (s) =>
       row('Clipboard History', check('clipboardEnabled', s.clipboardEnabled !== false, 'Save everything you copy')) +
       row('Keep History For', select('clipboardDays', s.clipboardDays, [[1, '1 day'], [7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '1 year'], [36500, 'Forever']])) +
@@ -152,6 +192,10 @@
           await F.loadModels();
           F.toast('Key saved');
           F.refresh();
+        } else if (key === 'mcpServers') {
+          const r = await F.call('mcp.check');
+          if (r.error) F.toast('MCP config: ' + r.error, 'failure');
+          else F.toast(r.names.length ? `Saved · ${r.names.map((n) => '@' + n).join(', ')}` : 'Saved');
         } else F.toast('Saved');
       });
     });
@@ -209,10 +253,44 @@
         }
       },
       tour: () => F.replace(tourView()),
+      setupDictation: async () => {
+        const btn = body.querySelector('[data-act="setupDictation"]');
+        if (btn) btn.disabled = true;
+        const prog = body.querySelector('#dict-progress');
+        const off = F.on('dictation-progress', (p) => prog && (prog.textContent = `${p.step}${p.progress < 1 ? ` · ${Math.round(p.progress * 100)}%` : ''}`));
+        try {
+          await F.call('dictation.setup');
+          F.toast('Dictation is ready. Hold Ctrl + Win and talk.');
+        } catch (e) {
+          F.toast(String(e.message || e).replace(/^Error invoking remote method 'call': (Error: )?/, ''), 'failure');
+        }
+        off && off();
+        F.refresh();
+      },
+      testMcp: async () => {
+        const out = body.querySelector('#mcp-status');
+        const r = await F.call('mcp.check');
+        if (r.error) return F.toast('MCP config: ' + r.error, 'failure');
+        if (!r.names.length) return F.toast('No MCP servers configured', 'failure');
+        out.textContent = 'Starting servers…';
+        const res = await F.call('mcp.test');
+        out.innerHTML = res
+          .map((x) => (x.ok ? `✅ <b>@${F.esc(x.name)}</b> · ${x.tools.length} tools` : `❌ <b>@${F.esc(x.name)}</b> · ${F.esc(x.error)}`))
+          .join('<br>');
+      },
       relaunch: () => F.call('launcher.relaunch'),
       quit: () => F.call('launcher.quit'),
     };
     body.querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => actions[b.dataset.act]?.()));
+    const ds = body.querySelector('#dict-status');
+    if (ds)
+      F.call('dictation.status').then((x) => {
+        ds.innerHTML = x.ready
+          ? '✅ Ready. Whisper and the speech model are installed.'
+          : `Needs a one-time download of about <b>${x.downloadMb} MB</b>: the Whisper engine from github.com/ggml-org/whisper.cpp and the speech model from huggingface.co. ${button('setupDictation', 'Download & Set Up', 'primary')}`;
+        const b = ds.querySelector('[data-act]');
+        if (b) b.onclick = () => actions.setupDictation();
+      });
     const st = body.querySelector('#index-status');
     if (st) F.call('files.status').then((x) => (st.textContent = ` ${F.data.apps.length} apps · ${x.count.toLocaleString()} files${x.indexing ? ' (indexing…)' : ''}`));
   }

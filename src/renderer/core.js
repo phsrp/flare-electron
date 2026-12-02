@@ -236,7 +236,7 @@ function accessoriesHTML(item) {
 
 function itemHTML(item, i, selected) {
   if (item.html) return `<div class="item custom ${i === selected ? 'selected' : ''}" data-i="${i}">${item.html}</div>`;
-  return `<div class="item ${i === selected ? 'selected' : ''}" data-i="${i}">
+  return `<div class="item ${i === selected ? 'selected' : ''}" data-i="${i}"${item.drag ? ' draggable="true"' : ''}>
     ${F.icon(item.icon, 20)}
     <span class="title">${F.esc(item.title)}</span>
     ${item.subtitle ? `<span class="subtitle">${F.esc(item.subtitle)}</span>` : ''}
@@ -287,11 +287,36 @@ el.body.addEventListener('mousemove', (e) => {
 el.body.addEventListener('click', (e) => {
   const i = itemIndex(e);
   if (i < 0) return;
-  if (e.target.closest('[data-calc]')) return F.runAction(0);
+  // A single click runs the item's main action, same as pressing Enter.
   F.select(i, false);
+  F.runAction(0);
 });
-el.body.addEventListener('dblclick', (e) => {
-  if (itemIndex(e) >= 0) F.runAction(0);
+// Drag to reorder: items with the same `drag` group call view.onReorder(fromItem, toItem).
+let dragFrom = -1;
+el.body.addEventListener('dragstart', (e) => {
+  dragFrom = itemIndex(e);
+  if (dragFrom < 0) return;
+  e.dataTransfer.effectAllowed = 'move';
+  e.target.closest('.item')?.classList.add('dragging');
+});
+el.body.addEventListener('dragover', (e) => {
+  const v = F.view();
+  const to = itemIndex(e);
+  if (dragFrom < 0 || to < 0 || !v?._flat) return;
+  if (v._flat[to]?.drag !== v._flat[dragFrom]?.drag) return;
+  e.preventDefault();
+  el.body.querySelectorAll('.item.drop-target').forEach((n) => n.classList.remove('drop-target'));
+  if (to !== dragFrom) e.target.closest('.item')?.classList.add('drop-target');
+});
+el.body.addEventListener('drop', (e) => {
+  const v = F.view();
+  const to = itemIndex(e);
+  e.preventDefault();
+  if (dragFrom >= 0 && to >= 0 && to !== dragFrom && v?.onReorder && v._flat[to]?.drag === v._flat[dragFrom]?.drag) v.onReorder(v._flat[dragFrom], v._flat[to]);
+});
+el.body.addEventListener('dragend', () => {
+  dragFrom = -1;
+  el.body.querySelectorAll('.item.dragging, .item.drop-target').forEach((n) => n.classList.remove('dragging', 'drop-target'));
 });
 function bindItems() {}
 
@@ -792,6 +817,7 @@ F.applyTheme = (dark) => {
   const t = F.settings.theme || 'system';
   const isDark = t === 'system' ? dark ?? window.matchMedia('(prefers-color-scheme: dark)').matches : t === 'dark';
   document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+  document.documentElement.classList.toggle('glass', !!F.settings.glass);
   document.documentElement.style.setProperty('--accent', F.settings.accent || '#ff6363');
 };
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => F.applyTheme(e.matches));

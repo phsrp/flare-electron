@@ -65,4 +65,7 @@ function start(isEnabled, tapHandler) {
   hook.start();
 }
 
-module.exports = { start, setEnabled: (v) => (enabled = !!v), available: () => !!hook.get() };
+// Another hook swallowed a Win+letter combo that uiohook never saw.
+const markCombo = () => winDown && (combo = true);
+
+module.exports = { start, setEnabled: (v) => (enabled = !!v), available: () => !!hook.get(), markCombo };

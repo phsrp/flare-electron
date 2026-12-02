@@ -82,6 +82,31 @@
     return Math.min(25, Math.log2(u.count + 1) * 5) + recency;
   }
 
+  // ---------- favorites order ----------
+  async function saveFavorites(favorites, focusId) {
+    F.settings = await F.call('settings.set', { favorites });
+    await F.refresh(true);
+    const v = F.view();
+    const i = v?._flat ? v._flat.findIndex((x) => x.id === focusId) : -1;
+    if (i >= 0) F.select(i);
+  }
+  function moveFavorite(id, delta) {
+    const favs = [...(F.settings.favorites || [])];
+    const i = favs.indexOf(id);
+    const j = i + delta;
+    if (i < 0 || j < 0 || j >= favs.length) return;
+    [favs[i], favs[j]] = [favs[j], favs[i]];
+    return saveFavorites(favs, id);
+  }
+  F.reorderFavorites = (fromId, toId) => {
+    const favs = (F.settings.favorites || []).filter((x) => x !== fromId);
+    const at = favs.indexOf(toId);
+    const oldAt = (F.settings.favorites || []).indexOf(fromId);
+    const newAt = (F.settings.favorites || []).indexOf(toId);
+    favs.splice(oldAt < newAt ? at + 1 : at, 0, fromId); // dropping below when dragging down, above when dragging up
+    return saveFavorites(favs, fromId);
+  };
+
   // ---------- item builders ----------
   function commonActions(id, title) {
     const s = F.settings;
@@ -99,6 +124,12 @@
           F.refresh(true);
         },
       },
+      ...(fav
+        ? [
+            { title: 'Move Up in Favorites', icon: 'ArrowUp', shortcut: 'ctrl+alt+arrowup', section: 'Root', run: () => moveFavorite(id, -1) },
+            { title: 'Move Down in Favorites', icon: 'ArrowDown', shortcut: 'ctrl+alt+arrowdown', section: 'Root', run: () => moveFavorite(id, 1) },
+          ]
+        : []),
       { title: 'Set Alias', icon: 'Type', section: 'Root', run: () => F.push(aliasForm(id, title)) },
       { title: 'Set Hotkey', icon: 'Keyboard', section: 'Root', run: () => F.push(hotkeyForm(id, title)) },
       {
@@ -409,6 +440,7 @@
     icon: { name: 'Zap', tint: 'red' },
     placeholder: 'Search for apps and commands…',
     filter: false,
+    onReorder: (from, to) => F.reorderFavorites(from.id, to.id),
     backspacePops: false,
     load(q) {
       const s = F.settings;
@@ -421,7 +453,7 @@
       if (!query) {
         const favIds = s.favorites || [];
         const favs = favIds.map((id) => all.find((c) => c.id === id)).filter(Boolean);
-        if (favs.length) sections.push({ title: 'Favorites', items: favs.map(commandItem) });
+        if (favs.length) sections.push({ title: 'Favorites', items: favs.map((c) => ({ ...commandItem(c), drag: 'favorites' })) });
         if (s.showRecent !== false) {
           const recent = Object.entries(F.data.usage)
             .filter(([id]) => !favIds.includes(id))

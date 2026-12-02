@@ -843,5 +843,9 @@
 
   // ================================================================ Flare itself
   F.register({ id: 'reload-apps', title: 'Reload Applications', subtitle: 'Flare', icon: T('RefreshCw', 'red'), run: async () => { F.toast('Re-indexing applications…', 'animated'); F.data.apps = await F.call('apps.reindex'); F.call('files.reindex'); F.toast(`Indexed ${F.data.apps.length} apps`); } });
+  // ---------- Dictation ----------
+  F.register({ id: 'dictation', title: 'Start Dictation', subtitle: 'Dictation', icon: T('Mic', 'red'), keywords: ['voice', 'speech', 'talk', 'whisper', 'speak', 'type'], run: () => F.call('dictation.toggle') });
+  F.register({ id: 'dictation-setup', title: 'Dictation Settings', subtitle: 'Dictation', icon: T('Mic', 'gray'), keywords: ['voice', 'whisper', 'microphone'], run: () => F.push(F.settingsView('dictation')) });
+
   F.register({ id: 'quit', title: 'Quit Flare', subtitle: 'Flare', icon: T('Power', 'red'), run: () => F.call('launcher.quit') });
 })();

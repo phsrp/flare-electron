@@ -77,7 +77,8 @@ function toGeminiContents(messages) {
  * Stream a completion. send(type, payload) emits 'chunk' | 'done' | 'error'.
  * opts: { model, system, messages:[{role, content, images?}], effort?, webSearch? }
  */
-async function stream(id, opts, settings, send) {
+// hooks (optional): { tools: [mcp tools], callTool(tool, input), approve(tool, input) -> Promise<bool> }
+async function stream(id, opts, settings, send, hooks = {}) {
   const controller = new AbortController();
   active.set(id, controller);
   const model = opts.model || settings.aiModel || 'claude-opus-5-5';
@@ -113,25 +114,66 @@ async function stream(id, opts, settings, send) {
       };
       if (model.startsWith('claude-haiku-4') || model.startsWith('claude-3')) delete params.output_config;
       if (system) params.system = system;
-      if (webSearch) params.tools = [{ type: 'web_search_20260209', name: 'web_search', max_uses: 5 }];
+      const mcpTools = hooks.tools || [];
+      const tools = [];
+      if (webSearch) tools.push({ type: 'web_search_20260209', name: 'web_search', max_uses: 5 });
+      // MCP tools: send only the API fields, not Flare's private ones.
+      for (const t of mcpTools) tools.push({ name: t.name, description: t.description, input_schema: t.input_schema, eager_input_streaming: true });
+      if (tools.length) params.tools = tools;
       if (FALLBACK_MODELS.has(model)) {
         params.betas = ['server-side-fallback-2026-07-01'];
         params.fallbacks = 'default';
       }
-      const s = client.beta.messages.stream(params, { signal: controller.signal });
-      for await (const event of s) {
-        if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
-          full += event.delta.text;
-          send('chunk', { id, text: event.delta.text });
+      const emit = (text) => {
+        full += text;
+        send('chunk', { id, text });
+      };
+      // Tool loop: keep going while Claude asks for tools (or the server pauses a long turn).
+      for (let turn = 0; turn < 12; turn++) {
+        const s = client.beta.messages.stream(params, { signal: controller.signal });
+        for await (const event of s) {
+          if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') emit(event.delta.text);
         }
-      }
-      const final = await s.finalMessage();
-      if (final.stop_reason === 'refusal') {
-        const note = '\n\n_The model declined this request._';
-        full += note;
-        send('chunk', { id, text: note });
-      } else if (final.stop_reason === 'max_tokens') {
-        send('chunk', { id, text: '\n\n_(response truncated)_' });
+        const final = await s.finalMessage();
+        if (final.stop_reason === 'refusal') {
+          emit('\n\n_The model declined this request._');
+          break;
+        }
+        if (final.stop_reason === 'max_tokens') {
+          // Never run tool calls from a cut-off response: their input may be incomplete.
+          emit('\n\n_(response truncated)_');
+          break;
+        }
+        if (final.stop_reason === 'pause_turn') {
+          params.messages = [...params.messages, { role: 'assistant', content: final.content }];
+          continue;
+        }
+        const calls = final.content.filter((b) => b.type === 'tool_use');
+        if (final.stop_reason !== 'tool_use' || !calls.length) break;
+        const results = [];
+        for (const block of calls) {
+          const tool = mcpTools.find((t) => t.name === block.name);
+          const input = block.input;
+          let result;
+          if (!tool) result = { text: `Unknown tool ${block.name}.`, isError: true };
+          else if (!input || typeof input !== 'object' || Array.isArray(input)) result = { text: 'INVALID_JSON: the tool input was not a JSON object. Try the call again.', isError: true };
+          else {
+            emit(`${full && !full.endsWith('\n') ? '\n\n' : ''}> 🔧 ${tool._server} › ${tool._title}\n\n`);
+            // Read-only tools run on their own; anything that could change something asks first.
+            const ok = tool._readOnly || (hooks.approve ? await hooks.approve(tool, input) : false);
+            if (!ok) result = { text: 'The user declined this action. Do not retry it; continue without it or ask the user.', isError: true };
+            else {
+              try {
+                result = await hooks.callTool(tool, input);
+              } catch (e) {
+                result = { text: 'Tool failed: ' + e.message, isError: true };
+              }
+            }
+          }
+          results.push({ type: 'tool_result', tool_use_id: block.id, content: result.text, ...(result.isError ? { is_error: true } : {}) });
+        }
+        // Append-only: the assistant turn goes back exactly as received (thinking blocks included).
+        params.messages = [...params.messages, { role: 'assistant', content: final.content }, { role: 'user', content: results }];
       }
     }
     send('done', { id, text: full });

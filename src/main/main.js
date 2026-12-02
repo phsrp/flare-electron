@@ -13,7 +13,10 @@ const files = require('./files');
 const clip = require('./clipboard');
 const snippets = require('./snippets');
 const winkey = require('./winkey');
+const winshortcuts = require('./winshortcuts');
+const dictation = require('./dictation');
 const ai = require('./ai');
+const mcp = require('./mcp');
 const scripts = require('./scripts');
 const system = require('./system');
 const defaults = require('./defaults');
@@ -29,12 +32,12 @@ const DEV = process.argv.includes('--dev');
 const RENDERER = path.join(__dirname, '..', 'renderer');
 const PRELOAD = path.join(__dirname, '..', 'preload.js');
 
-let launcher, notesWin, pickerWin, hudWin, confettiWin, tray;
+let launcher, notesWin, pickerWin, hudWin, confettiWin, pillWin, tray;
 let prevHwnd = 0;
 let pinnedOpen = false;
 
 // ---------------- settings (API keys encrypted at rest) ----------------
-const SECRET_KEYS = ['anthropicKey', 'geminiKey'];
+const SECRET_KEYS = ['anthropicKey', 'geminiKey', 'mcpServers']; // MCP configs often hold tokens in env
 
 function encrypt(v) {
   if (!v || !safeStorage.isEncryptionAvailable()) return v;
@@ -72,8 +75,11 @@ function setSettings(patch) {
   if ('launchAtLogin' in patch) app.setLoginItemSettings({ openAtLogin: !!next.launchAtLogin });
   if ('snippetExpansion' in patch) snippets.setEnabled(!!next.snippetExpansion);
   if ('winKeyOpens' in patch) winkey.setEnabled(!!next.winKeyOpens);
+  if ('winVClipboard' in patch || 'winHDictation' in patch) applyWinShortcuts();
   if ('theme' in patch) nativeTheme.themeSource = next.theme;
+  if ('glass' in patch) setTimeout(rebuildLauncher, 50);
   if ('fileRoots' in patch) files.index(next.fileRoots);
+  if ('mcpServers' in patch) applyMcpConfig();
   broadcast('settings-changed', publicSettings());
   return publicSettings();
 }
@@ -89,13 +95,19 @@ function broadcast(event, payload) {
 }
 
 const SIZE = { width: 780, height: 500 };
+// Liquid Glass: an opaque window with Windows' acrylic backdrop, native rounded corners and shadow.
+// It has no transparent margin, so it is 12px smaller on each side than the normal window.
+const GLASS_INSET = 12;
+const isGlass = () => !!getSettings().glass;
+const launcherSize = () => (isGlass() ? { width: SIZE.width - GLASS_INSET * 2, height: SIZE.height - GLASS_INSET * 2 } : SIZE);
 
 function createLauncher() {
+  const glass = isGlass();
   launcher = new BrowserWindow({
-    ...SIZE,
+    ...launcherSize(),
     show: false,
     frame: false,
-    transparent: true,
+    transparent: !glass,
     resizable: false,
     movable: true,
     skipTaskbar: true,
@@ -103,13 +115,17 @@ function createLauncher() {
     fullscreenable: false,
     maximizable: false,
     minimizable: false,
-    hasShadow: false,
+    hasShadow: glass,
     type: 'toolbar', // tool window: stays out of Alt+Tab while parked
     backgroundColor: '#00000000',
     webPreferences: { preload: PRELOAD, contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false },
   });
   launcher.setAlwaysOnTop(true, 'pop-up-menu');
   native.disableTransitions(ownHwnd(launcher));
+  if (glass) {
+    launcher.setBackgroundMaterial('acrylic');
+    native.roundCorners(ownHwnd(launcher));
+  }
   launcher.loadFile(path.join(RENDERER, 'index.html'));
   // Show it once, parked (invisible), so even the first open skips Windows' fade-in.
   launcher.once('ready-to-show', () => {
@@ -141,6 +157,16 @@ function createLauncher() {
   });
 }
 
+// The glass and normal windows are built differently, so switching recreates the launcher and reopens Settings.
+function rebuildLauncher() {
+  const old = launcher;
+  parked = false;
+  hiding = false;
+  createLauncher();
+  launcher.once('ready-to-show', () => showLauncher({ command: 'settings' }));
+  if (old && !old.isDestroyed()) old.destroy();
+}
+
 const ownHwnd = (w) => Number(w.getNativeWindowHandle().readBigUInt64LE(0));
 
 // Windows fades a window in every time it is shown, so after its first show the launcher is never really
@@ -159,15 +185,18 @@ function park() {
   if (launcher.isFocused() && !(prevHwnd && native.focus(prevHwnd))) launcher.blur();
 }
 
+let lastCommand = null; // the command the launcher was last opened straight into (for Win+V toggling)
 function showLauncher(payload) {
   if (!launcher) return;
+  lastCommand = payload?.command || null;
   const fg = native.foreground();
   const own = BrowserWindow.getAllWindows().map(ownHwnd);
   if (fg && !own.includes(fg)) prevHwnd = fg;
   const cursor = screen.getCursorScreenPoint();
   const d = screen.getDisplayNearestPoint(cursor).workArea;
-  const x = Math.round(d.x + (d.width - SIZE.width) / 2);
-  const y = Math.round(d.y + d.height * 0.22);
+  const size = launcherSize();
+  const x = Math.round(d.x + (d.width - size.width) / 2);
+  const y = Math.round(d.y + d.height * 0.22) + (isGlass() ? GLASS_INSET : 0);
   const wasShown = isShown();
   const midFade = hiding; // reopened while still fading out: fade straight back in, content is still current
   clearInterval(fadeTimer);
@@ -175,7 +204,7 @@ function showLauncher(payload) {
   if (!wasShown && !midFade) launcher.setOpacity(0); // stay invisible until the fresh view is painted
   parked = false;
   launcher.setIgnoreMouseEvents(false);
-  launcher.setBounds({ x, y, ...SIZE });
+  launcher.setBounds({ x, y, ...size });
   if (!launcher.isVisible()) launcher.show();
   launcher.focus();
   // Opened from the keyboard hook (Win key) Windows may refuse focus; force it.
@@ -380,6 +409,117 @@ function confetti() {
   setTimeout(() => confettiWin && !confettiWin.isDestroyed() && confettiWin.close(), 4500);
 }
 
+// ---------------- dictation ----------------
+// idle -> recording -> processing -> idle. The pill never takes focus, so the app you were
+// typing in stays in front and the text is pasted straight into it.
+let dict = { state: 'idle', mode: null, startedAt: 0 };
+
+function createPill() {
+  pillWin = new BrowserWindow({
+    width: 360, height: 72, show: false, frame: false, transparent: true, resizable: false, skipTaskbar: true,
+    alwaysOnTop: true, focusable: false, hasShadow: false, type: 'toolbar',
+    webPreferences: { preload: PRELOAD, contextIsolation: true, backgroundThrottling: false },
+  });
+  pillWin.setAlwaysOnTop(true, 'screen-saver');
+  pillWin.setIgnoreMouseEvents(true);
+  native.disableTransitions(ownHwnd(pillWin));
+  pillWin.loadFile(path.join(RENDERER, 'pill.html'));
+}
+
+function placePill() {
+  const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  pillWin.setBounds({ x: Math.round(d.x + (d.width - 360) / 2), y: d.y + d.height - 72 - 24, width: 360, height: 72 });
+}
+
+function dictationToggle() {
+  if (dict.state === 'recording') dictationStop();
+  else if (dict.state === 'idle') dictationStart('toggle');
+}
+
+function dictationStart(mode) {
+  if (dict.state !== 'idle') return;
+  const s = getSettings();
+  if (!dictation.status(s.dictationModel).ready) {
+    // First use: open the Dictation settings with the one-time download.
+    return showLauncher({ command: 'dictation-setup' });
+  }
+  if (isShown()) hideLauncher(true);
+  native.tap(0xe8); // keep Start closed when Win comes back up
+  dict = { state: 'recording', mode, startedAt: Date.now() };
+  placePill();
+  pillWin.showInactive();
+  pillWin.webContents.send('dict-start');
+  winshortcuts.setEsc(dictationCancel);
+}
+
+function dictationStop() {
+  if (dict.state !== 'recording') return;
+  winshortcuts.setEsc(null);
+  // A quick tap of Ctrl+Win is almost always an accident, not speech.
+  if (dict.mode === 'hold' && Date.now() - dict.startedAt < 350) return dictationCancel();
+  dict.state = 'processing';
+  pillWin.webContents.send('dict-stop'); // the pill replies with dictation.audio
+}
+
+function dictationCancel() {
+  winshortcuts.setEsc(null);
+  if (dict.state === 'idle') return;
+  dict = { state: 'idle', mode: null, startedAt: 0 };
+  pillWin.webContents.send('dict-cancel');
+  setTimeout(() => dict.state === 'idle' && pillWin.hide(), 160);
+}
+
+function dictationDone(message) {
+  dict = { state: 'idle', mode: null, startedAt: 0 };
+  pillWin.webContents.send('dict-hide');
+  setTimeout(() => dict.state === 'idle' && pillWin.hide(), 160);
+  if (message) hud(message);
+}
+
+async function dictationAudio(wav) {
+  if (dict.state !== 'processing') return;
+  if (!wav) return dictationDone("Didn't catch that");
+  const s = getSettings();
+  try {
+    const words = (s.dictationWords || []).filter(Boolean);
+    let text = await dictation.transcribe(Buffer.from(wav), { modelName: s.dictationModel, language: s.dictationLanguage, prompt: words.join(', ') });
+    if (dict.state !== 'processing') return;
+    if (!text) return dictationDone("Didn't catch that");
+    let note = null;
+    if (s.dictationCleanup !== false && s.anthropicKey) {
+      pillWin.webContents.send('dict-state', { text: 'Polishing', busy: true });
+      try {
+        text = await dictation.cleanup(text, s, ai.complete);
+      } catch (e) {
+        note = 'Typed without Claude cleanup: ' + e.message;
+      }
+    }
+    if (dict.state !== 'processing') return;
+    dictationDone(note);
+    await clip.withTemporary(text, async () => {
+      await wait(30);
+      native.paste();
+    });
+  } catch (e) {
+    dictationDone(e.message);
+  }
+}
+
+// ---------------- Win+V / Win+H ----------------
+function applyWinShortcuts() {
+  const s = getSettings();
+  const ok = winshortcuts.set(
+    {
+      // Pressing Win+V again closes it, like Windows' own clipboard panel.
+      V: s.winVClipboard !== false ? () => (isShown() && lastCommand === 'clipboard-history' ? hideLauncher() : showLauncher({ command: 'clipboard-history' })) : null,
+      H: s.winHDictation !== false ? () => dictationToggle() : null,
+      hold: s.dictationHold !== false ? { start: () => dictationStart('hold'), end: () => dictationStop(), cancel: () => dictationCancel() } : null,
+    },
+    winkey.markCombo
+  );
+  if (!ok) console.warn('[winshortcuts] keyboard hook unavailable');
+}
+
 // ---------------- hotkeys ----------------
 const DIRECT = /^(wm:|system:)/;
 
@@ -515,6 +655,23 @@ const methods = {
   'launcher.hud': (text) => hud(text),
   'launcher.selection': () => grabSelection(true),
   'launcher.quit': () => app.quit(),
+  'dictation.status': () => dictation.status(getSettings().dictationModel),
+  'dictation.setup': async () => {
+    const send = (p) => launcher && !launcher.isDestroyed() && launcher.webContents.send('dictation-progress', p);
+    return dictation.setup(getSettings().dictationModel, send);
+  },
+  'dictation.toggle': async () => {
+    if (isShown()) {
+      // Started from the launcher: go back to the app you were in, then listen.
+      await returnToPrevious();
+    }
+    dictationToggle();
+  },
+  'dictation.audio': (wav) => dictationAudio(wav),
+  'dictation.error': (msg) => {
+    winshortcuts.setEsc(null);
+    dictationDone(msg);
+  },
   'launcher.relaunch': () => {
     app.relaunch();
     app.quit();
@@ -664,12 +821,26 @@ const methods = {
 
   'confetti.show': () => confetti(),
 
-  'ai.stream': (id, opts, sender) => {
-    ai.stream(id, opts, getSettings(), (type, payload) => {
+  'ai.stream': async (id, opts, sender) => {
+    const send = (type, payload) => {
       if (!sender.isDestroyed()) sender.send('ai:' + type, payload);
-    });
+    };
+    let hooks = {};
+    try {
+      hooks = await mcpHooks(opts, sender, send, id);
+    } catch (e) {
+      send('chunk', { id, text: `> ⚠️ MCP: ${e.message}\n\n` });
+    }
+    ai.stream(id, opts, getSettings(), send, hooks);
     return true;
   },
+  'ai.approve': (reqId, ok) => {
+    const r = approvals.get(reqId);
+    approvals.delete(reqId);
+    r?.(!!ok);
+  },
+  'mcp.check': () => ({ error: applyMcpConfig(), names: mcp.names() }),
+  'mcp.test': () => mcp.test(),
   'ai.cancel': (id) => ai.cancel(id),
   'ai.models': () => ai.models(getSettings()),
 
@@ -751,6 +922,41 @@ const methods = {
   'platform.info': () => ({ koffi: native.available(), version: app.getVersion() }),
 };
 
+// ---------------- MCP ----------------
+// @server mentions in the latest user message switch that server's tools on for the request.
+const approvals = new Map(); // reqId -> resolve(bool)
+function applyMcpConfig() {
+  try {
+    mcp.configure(mcp.parse(getSettings().mcpServers));
+    return null;
+  } catch (e) {
+    mcp.configure({});
+    return e.message;
+  }
+}
+
+async function mcpHooks(opts, sender, send, id) {
+  const names = mcp.names();
+  if (!names.length || ai.providerOf(opts.model || getSettings().aiModel || '') !== 'claude') return {};
+  const last = [...(opts.messages || [])].reverse().find((m) => m.role === 'user');
+  const text = String(last?.content || '');
+  const wanted = names.filter((n) => new RegExp(`(^|\\s)@${n.replace(/[-]/g, '\\-')}\\b`, 'i').test(text));
+  if (!wanted.length) return {};
+  const { tools, errors } = await mcp.toolsFor(wanted);
+  if (errors.length) send('chunk', { id, text: `> ⚠️ Couldn't start ${errors.join('; ')}\n\n` });
+  return {
+    tools,
+    callTool: (tool, input) => mcp.call(tool, input),
+    approve: (tool, input) =>
+      new Promise((resolve) => {
+        if (sender.isDestroyed()) return resolve(false);
+        const reqId = crypto.randomUUID();
+        approvals.set(reqId, resolve);
+        sender.send('ai-approval', { reqId, server: tool._server, title: tool._title, input });
+      }),
+  };
+}
+
 ipcMain.handle('call', async (e, method, args) => {
   const fn = methods[method];
   if (!fn) throw new Error('Unknown method ' + method);
@@ -793,6 +999,7 @@ app.whenReady().then(async () => {
 
   createLauncher();
   createHud();
+  createPill();
   createTray();
   const failed = registerHotkeys();
 
@@ -801,6 +1008,8 @@ app.whenReady().then(async () => {
   });
   snippets.startExpansion(s.snippetExpansion !== false);
   winkey.start(s.winKeyOpens !== false, () => setTimeout(toggleLauncher, 10));
+  applyWinShortcuts();
+  applyMcpConfig();
 
   apps.index().then(() => broadcast('apps-changed'));
   files.index(s.fileRoots);
@@ -836,5 +1045,6 @@ app.on('window-all-closed', (e) => e.preventDefault());
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   snippets.stop();
+  mcp.shutdown();
   store.flush();
 });

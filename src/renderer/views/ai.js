@@ -8,6 +8,17 @@
   F.on('ai:chunk', (p) => handlers.get(p.id)?.chunk(p.text));
   F.on('ai:done', (p) => handlers.get(p.id)?.done(p));
   F.on('ai:error', (p) => handlers.get(p.id)?.error(p.error));
+  // MCP: Claude wants to run a tool that could change something — ask first.
+  F.on('ai-approval', async ({ reqId, server, title, input }) => {
+    const args = JSON.stringify(input, null, 1).replace(/\s+/g, ' ');
+    const ok = await F.confirm({
+      title: `Let Claude use “${title}”?`,
+      message: `From @${server}. This tool can make changes.\n${args.length > 300 ? args.slice(0, 300) + '…' : args}`,
+      primary: 'Allow',
+      icon: { name: 'Wrench', tint: 'orange' },
+    });
+    F.call('ai.approve', reqId, ok);
+  });
 
   F.aiStream = (opts, onChunk) => {
     const id = F.uid();

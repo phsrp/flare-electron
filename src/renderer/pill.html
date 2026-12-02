@@ -1,0 +1,118 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src 'self' mediastream: blob:" />
+  <style>
+    html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; font: 13px 'Segoe UI Variable Text', 'Segoe UI', sans-serif; user-select: none; }
+    body { display: grid; place-items: center; }
+    .pill { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 16px 0 12px; border-radius: 999px;
+      background: rgba(22, 22, 26, 0.92); color: #f2f2f4; box-shadow: 0 0 0 1px rgba(255,255,255,.12), 0 4px 14px rgba(0,0,0,.35);
+      opacity: 0; transform: translateY(8px) scale(.96); transition: opacity .14s ease-out, transform .14s ease-out; }
+    .pill.show { opacity: 1; transform: none; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #ff453a; box-shadow: 0 0 0 0 rgba(255,69,58,.6); animation: pulse 1.4s infinite; flex-shrink: 0; }
+    .busy .dot { background: #a78bfa; animation: none; }
+    @keyframes pulse { 70% { box-shadow: 0 0 0 7px rgba(255,69,58,0); } 100% { box-shadow: 0 0 0 0 rgba(255,69,58,0); } }
+    .wave { display: flex; align-items: center; gap: 3px; height: 24px; }
+    .wave i { display: block; width: 3px; height: 4px; border-radius: 3px; background: #f2f2f4; transition: height .06s linear; }
+    .busy .wave { display: none; }
+    .label { white-space: nowrap; color: rgba(235,235,245,.75); }
+    .spinner { display: none; width: 13px; height: 13px; border-radius: 50%; border: 2px solid rgba(255,255,255,.2); border-top-color: #a78bfa; animation: spin .7s linear infinite; }
+    .busy .spinner { display: block; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div class="pill" id="pill">
+    <div class="dot"></div>
+    <div class="spinner"></div>
+    <div class="wave" id="wave"></div>
+    <div class="label" id="label">Listening</div>
+  </div>
+  <script>
+    const pill = document.getElementById('pill');
+    const wave = document.getElementById('wave');
+    const label = document.getElementById('label');
+    const BARS = 18;
+    for (let i = 0; i < BARS; i++) wave.appendChild(document.createElement('i'));
+    const bars = [...wave.children];
+    let rec = null; // { stream, ctx, node, chunks }
+    let levels = new Array(BARS).fill(0);
+
+    function setState(text, busy) {
+      label.textContent = text;
+      pill.classList.toggle('busy', !!busy);
+    }
+
+    async function start() {
+      setState('Listening', false);
+      levels.fill(0);
+      bars.forEach((b) => (b.style.height = '4px'));
+      pill.classList.add('show');
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+        const ctx = new AudioContext({ sampleRate: 16000 });
+        const src = ctx.createMediaStreamSource(stream);
+        const node = ctx.createScriptProcessor(2048, 1, 1);
+        const chunks = [];
+        node.onaudioprocess = (e) => {
+          const data = new Float32Array(e.inputBuffer.getChannelData(0));
+          chunks.push(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+          const rms = Math.sqrt(sum / data.length);
+          levels.push(Math.min(1, rms * 9));
+          levels = levels.slice(-BARS);
+          bars.forEach((b, i) => (b.style.height = 4 + Math.round(levels[i] * 20) + 'px'));
+        };
+        src.connect(node);
+        node.connect(ctx.destination);
+        rec = { stream, ctx, node, chunks };
+      } catch (e) {
+        setState('No microphone access', true);
+        window.flare.call('dictation.error', 'Flare couldn\'t use the microphone. Check Settings → Privacy & security → Microphone → "Let desktop apps access your microphone".');
+      }
+    }
+
+    function stopRecording() {
+      if (!rec) return null;
+      const { stream, ctx, node, chunks } = rec;
+      rec = null;
+      node.disconnect();
+      stream.getTracks().forEach((t) => t.stop());
+      ctx.close();
+      const len = chunks.reduce((n, c) => n + c.length, 0);
+      const pcm = new Float32Array(len);
+      let o = 0;
+      for (const c of chunks) (pcm.set(c, o), (o += c.length));
+      return pcm;
+    }
+
+    // 16 kHz mono float samples -> 16-bit PCM WAV file bytes.
+    function toWav(pcm) {
+      const buf = new ArrayBuffer(44 + pcm.length * 2);
+      const v = new DataView(buf);
+      const str = (off, s) => [...s].forEach((ch, i) => v.setUint8(off + i, ch.charCodeAt(0)));
+      str(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVE');
+      str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+      v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+      str(36, 'data'); v.setUint32(40, pcm.length * 2, true);
+      for (let i = 0; i < pcm.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 0x7fff, true);
+      return buf;
+    }
+
+    window.flare.on('dict-start', start);
+    window.flare.on('dict-stop', () => {
+      const pcm = stopRecording();
+      setState('Transcribing', true);
+      window.flare.call('dictation.audio', pcm && pcm.length > 16000 * 0.3 ? toWav(pcm) : null);
+    });
+    window.flare.on('dict-cancel', () => {
+      stopRecording();
+      pill.classList.remove('show');
+    });
+    window.flare.on('dict-state', ({ text, busy }) => setState(text, busy));
+    window.flare.on('dict-hide', () => pill.classList.remove('show'));
+  </script>
+</body>
+</html>

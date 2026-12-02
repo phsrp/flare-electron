@@ -1,6 +1,15 @@
 const SETTINGS = {
   hotkey: 'Alt+Space',
+  glass: false, // Liquid Glass theme (acrylic window)
   winKeyOpens: true, // tap the Windows key to open Flare instead of Start
+  winVClipboard: true, // Win+V opens Flare's clipboard history
+  winHDictation: true, // Win+H starts Flare dictation
+  dictationHold: true, // hold Ctrl+Win to talk
+  dictationModel: 'base.en',
+  dictationLanguage: 'auto',
+  dictationCleanup: true, // Claude tidies up the transcript
+  dictationCleanupModel: 'claude-haiku-5-5',
+  dictationWords: [], // names and terms to spell exactly
   theme: 'system', // system | dark | light
   accent: '#ff6363',
   windowSize: 'default', // default | compact
@@ -11,6 +20,7 @@ const SETTINGS = {
   aiEffort: 'low',
   aiWebSearch: false,
   aiSystemPrompt: '',
+  mcpServers: '', // Claude Desktop-style JSON; @mention a server in AI Chat to use it
   clipboardEnabled: true,
   clipboardMax: 500,
   clipboardDays: 30,

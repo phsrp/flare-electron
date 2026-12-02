@@ -25,9 +25,10 @@ To build an installer: `npm run dist` (output goes to `dist/`).
 |---|---|
 | **Open Flare** | Tap **Win**. If you turn the Windows key off in Settings → General, **Alt+Space** (or a hotkey you choose) opens Flare instead. While the Windows key is on, Alt+Space is left free for other apps. |
 | **Search** | Type part of any app or command name. Fuzzy matching means `vsc` finds *Visual Studio Code*. Things you use often rank higher. |
+| **Open things** | A single click (or **Enter**) opens the item. |
 | **Action panel** | **Ctrl+K** on any item lists everything you can do with it. **Enter** runs the first action, **Ctrl+Enter** the second. |
 | **Go back / close** | **Esc**. Backspace on an empty search bar also goes back. |
-| **Favorites** | Ctrl+K → *Add to Favorites* (**Ctrl+Shift+F**) pins a command to the top of root search. |
+| **Favorites** | Ctrl+K → *Add to Favorites* (**Ctrl+Shift+F**) pins a command to the top of root search. Drag favorites to reorder them, or use Ctrl+K → *Move Up / Move Down*. |
 | **Aliases** | Ctrl+K → *Set Alias*, e.g. `cb` for Clipboard History. |
 | **Hotkeys** | Ctrl+K → *Set Hotkey* lets you run any command from anywhere, e.g. **Ctrl+Alt+G** for grammar fixing. |
 | **Open URLs** | Type `github.com` and press Enter. |
@@ -52,6 +53,7 @@ Enter copies the answer.
 | **AI Commands** | Select text in *any* app, open Flare, then run a command. Fix Spelling and Grammar replaces your selection automatically. Others: Improve Writing · Make Shorter/Longer · Professional / Friendly tone · Summarize · Explain Simply · Explain Code · Find Bugs · Add Code Comments · Action Items · Translate · Write a Reply · Tweet · Regex Generator. |
 | **Custom AI Commands** | Write your own prompt with `{selection}` where the selected text goes. Choose a model and whether the result replaces the selection. |
 | **Translate** | Translates any text into any language. |
+| **MCP servers** | Give Claude tools like Raycast's MCP support: files, GitHub, browsers, databases. Add servers in **Settings → AI → MCP Servers** using the Claude Desktop JSON format, then type **@name** in AI Chat or Quick AI. Tools that only read run on their own; anything that could change something asks you first. Claude models only. |
 
 Set keys in **Settings → AI**. Keys are encrypted with Windows' data protection and sent only to Anthropic or Google.
 
@@ -64,12 +66,13 @@ Set keys in **Settings → AI**. Keys are encrypted with Windows' data protectio
 
 | Feature | What it does |
 |---|---|
-| **Clipboard History** (**Ctrl+Shift+V**) | Saves everything you copy: text, images, links, colors and files. Enter pastes into the app you were using. **Ctrl+Shift+P** pins, **Ctrl+X** deletes, **Ctrl+S** saves as a snippet. Filter by type from the dropdown. Copies from password managers are ignored. |
+| **Clipboard History** (**Ctrl+Shift+V**) | Also opens with **Win+V** (replacing Windows' clipboard history). Saves everything you copy: text, images, links, colors and files. Enter pastes into the app you were using. **Ctrl+Shift+P** pins, **Ctrl+X** deletes, **Ctrl+S** saves as a snippet. Filter by type from the dropdown. Copies from password managers are ignored. |
 | **Snippets** | Saved text with a keyword. Type `;sig`, `;date` or `;shrug` in any app and it expands automatically. Placeholders: `{date}` `{time}` `{datetime}` `{day}` `{clipboard}` `{uuid}` `{random:1-100}` `{cursor}`. |
 | **Quicklinks** | Links with a `{query}` slot. Google, YouTube, GitHub, Wikipedia, Maps, Translate, Reddit, Stack Overflow, MDN, npm, Amazon and Gmail come pre-made. Folders work too. |
 | **File Search** | Searches Desktop, Documents, Downloads, Pictures, Videos and Music, plus extra folders you add. Shows previews and file details. Type `C:\` to browse a path. |
 | **Emoji & Symbols** | Search 1,800+ emoji by name or tag, plus text symbols (→ ✓ ° ™ ¯\\\_(ツ)\_/¯). Recently used emoji appear first. |
 | **Floating Notes** | An always-on-top notes window with Markdown preview. Supports multiple notes and saves automatically. Use *Search Notes* to find them. |
+| **Dictation** | Hold **Ctrl+Win** and talk, or press **Win+H** to start and stop; **Esc** cancels. Whisper runs on your PC (whisper.cpp, downloaded once from Settings → Dictation), then Claude removes filler words, applies self-corrections ("5, no wait, 6") and fixes punctuation. The text is typed into whatever app you're using. Add names to the Dictionary so they're spelled right. |
 | **Color Picker** | Pick any pixel on screen using a magnifier; the HEX code is copied. *Color History* gives HEX / RGB / HSL formats. |
 
 ### Windows and system
@@ -88,8 +91,9 @@ Set keys in **Settings → AI**. Keys are encrypted with Windows' data protectio
 - **Script Commands.** Drop a `.ps1`, `.js`, `.py`, `.bat` or `.cmd` file in the scripts folder and add Raycast-style comments (`@raycast.title`, `@raycast.mode`, `@raycast.argument1`, …). It becomes a command. Two examples are included. *Create Script Command* scaffolds a new one. JavaScript scripts run on Flare's built-in Node.
 - **Utilities.** Generate UUID · Generate Password · Lorem Ipsum · **Confetti** 🎉
 - **Settings** (**Ctrl+,**):
-  - **General:** hotkeys, the Win-key toggle, theme, accent color, launch at login, pop-to-root timing.
-  - **AI:** keys, models and effort level.
+  - **General:** hotkeys, the Win-key, Win+V and Win+H toggles, theme, **Liquid Glass** (a frosted see-through window), accent color, launch at login, pop-to-root timing.
+  - **AI:** keys, models, effort level and MCP servers.
+  - **Dictation:** set up Whisper, speech model, language, Claude cleanup and the dictionary.
   - **Clipboard:** retention and ignored apps.
   - **Extensions:** enable or disable, alias, or set a hotkey for *every* command.
   - **Advanced:** search folders, scripts folder, re-index, and export/import of a settings backup.
@@ -99,6 +103,8 @@ Set keys in **Settings → AI**. Keys are encrypted with Windows' data protectio
 Tapping **Win** on its own opens Flare instead of Start. Win combinations such as Win+E, Win+L, Win+Tab and Win+D still work. For the real Start menu, press **Ctrl+Esc** or run the *Open Start Menu* command. You can turn this off in Settings → General; Alt+Space then opens Flare instead.
 
 How it works: when Win goes down, Flare injects an unassigned key (VK 0xE8). Windows then treats the press as a combination and doesn't open Start. If Win comes back up with nothing else pressed, Flare opens.
+
+Win+V and Win+H work the same way: a low-level keyboard hook swallows the key while Win is held and runs Flare's version instead. When Flare isn't running, Windows' own versions work as usual.
 
 ---
 

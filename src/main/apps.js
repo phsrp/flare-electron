@@ -1,7 +1,7 @@
 // Application index: Start Menu shortcuts + packaged (UWP/Store) apps.
 const fs = require('fs');
 const path = require('path');
-const { app, shell } = require('electron');
+const { app, shell, nativeImage } = require('electron');
 const { execFile } = require('child_process');
 const store = require('./store');
 
@@ -61,6 +61,21 @@ foreach($p in Get-AppxPackage){
 }
 $out | ConvertTo-Json -Compress`;
 
+// Load an .ico/.png/.exe icon file directly (sharper than the shell's icon for the file).
+function icoImage(file) {
+  if (iconCache[file]) return iconCache[file];
+  if (!/\.(ico|png)$/i.test(file)) return null;
+  try {
+    const img = nativeImage.createFromPath(file);
+    if (img.isEmpty()) return null;
+    const url = img.resize({ width: 64, height: 64, quality: 'best' }).toDataURL();
+    iconCache[file] = url;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
 async function iconFor(file) {
   if (iconCache[file]) return iconCache[file];
   try {
@@ -82,6 +97,14 @@ async function index() {
       const name = path.basename(file).replace(/\.(lnk|url|appref-ms)$/i, '');
       if (SKIP.test(name)) continue;
       let target = file;
+      let iconFile = null;
+      if (file.toLowerCase().endsWith('.url')) {
+        // Internet shortcuts (Steam, Epic, Battle.net games) name their real icon in IconFile=.
+        try {
+          const m = fs.readFileSync(file, 'utf8').match(/^IconFile=(.+)$/m);
+          if (m && fs.existsSync(m[1].trim())) iconFile = m[1].trim();
+        } catch {}
+      }
       if (file.toLowerCase().endsWith('.lnk')) {
         try {
           const link = shell.readShortcutLink(file);
@@ -90,7 +113,7 @@ async function index() {
         } catch {}
       }
       if (!byName.has(name.toLowerCase())) {
-        byName.set(name.toLowerCase(), { id: 'app:' + file, name, path: file, target, kind: 'desktop' });
+        byName.set(name.toLowerCase(), { id: 'app:' + file, name, path: file, target, iconFile, kind: 'desktop' });
       }
     }
   }
@@ -130,7 +153,11 @@ async function index() {
   await Promise.all(
     list.map(async (a) => {
       // Prefer the shortcut's target .exe: .lnk icons often come back as the generic shortcut arrow.
-      if (a.kind === 'desktop') a.icon = (a.target && /\.exe$/i.test(a.target) && fs.existsSync(a.target) && (await iconFor(a.target))) || (await iconFor(a.path));
+      if (a.kind === 'desktop')
+        a.icon =
+          (a.iconFile && (icoImage(a.iconFile) || (await iconFor(a.iconFile)))) ||
+          (a.target && /\.exe$/i.test(a.target) && fs.existsSync(a.target) && (await iconFor(a.target))) ||
+          (await iconFor(a.path));
       else if (a.logo) {
         try {
           a.icon = 'data:image/png;base64,' + fs.readFileSync(a.logo).toString('base64');
