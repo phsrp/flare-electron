@@ -47,6 +47,8 @@ module.exports = async function smoke(launcher, show, outDir) {
   await shot('09-windows');
   await js("F.popToRoot(); F.runCommand('settings', {tab:'ai'})");
   await shot('10-settings-ai');
+  await js("F.popToRoot(); F.runCommand('settings', {tab:'general'})");
+  await shot('10b-settings-general');
   await js("F.view().tab='extensions'; F.refresh()");
   await shot('11-settings-ext');
   await js("F.popToRoot(); F.runCommand('feature-tour')");
@@ -64,6 +66,8 @@ module.exports = async function smoke(launcher, show, outDir) {
   await wait(1500);
   await shot('17-processes');
   const state = await js(`(async () => { const t = performance.now(); const n = (await F.call('emoji.list')).length; return JSON.stringify({apps: F.data.apps.length, cmds: F.allCommands().length, emoji: n, emojiMs: Math.round(performance.now() - t), theme: document.documentElement.dataset.theme, forcedColors: matchMedia('(forced-colors: active)').matches, prefersDark: matchMedia('(prefers-color-scheme: dark)').matches}); })()`);
-  fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify({ errors, state }, null, 2));
+  const { globalShortcut } = require('electron');
+  const altSpace = globalShortcut.isRegistered('Alt+Space');
+  fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify({ errors, state, altSpace }, null, 2));
   console.log('[smoke] done', outDir, 'errors:', errors.length);
 };

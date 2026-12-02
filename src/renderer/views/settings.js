@@ -53,11 +53,13 @@
   const check = (key, val, label) => `<label class="check"><input type="checkbox" data-set="${key}" ${val ? 'checked' : ''}/><span>${F.esc(label)}</span></label>`;
   const select = (key, val, opts) => `<select data-set="${key}">${opts.map(([v, t]) => `<option value="${F.esc(v)}" ${String(v) === String(val) ? 'selected' : ''}>${F.esc(t)}</option>`).join('')}</select>`;
   const hotkey = (key, val) => `<input data-set="${key}" data-hotkey="1" readonly value="${F.esc(val || '')}" placeholder="Record hotkey"/>`;
+  const hotkeyInfo = (s) =>
+    s.winKeyOpens !== false ? 'Off while the Windows key opens Flare. Untick “Windows Key” below to use this instead.' : 'Global shortcut that opens Flare from anywhere.';
   const button = (act, label, cls = '') => `<button class="btn ${cls}" data-act="${act}">${F.esc(label)}</button>`;
 
   const PANES = {
     general: (s) =>
-      row('Flare Hotkey', hotkey('hotkey', s.hotkey), 'Global shortcut that opens Flare from anywhere.') +
+      row('Flare Hotkey', hotkey('hotkey', s.hotkey).replace('<input', s.winKeyOpens !== false ? '<input disabled' : '<input'), `<span id="hotkey-info">${hotkeyInfo(s)}</span>`) +
       row('Windows Key', check('winKeyOpens', s.winKeyOpens !== false, 'Tap the Windows key to open Flare instead of Start'), 'Win + other keys (Win+E, Win+L, Win+Tab…) keep working. Use Ctrl+Esc or the “Open Start Menu” command for the real Start menu.') +
       row('Appearance', select('theme', s.theme, [['system', 'Follow Windows'], ['dark', 'Dark'], ['light', 'Light']])) +
       row('Accent Color', `<input data-set="accent" type="color" value="${F.esc(s.accent || '#ff6363')}"/>`) +
@@ -139,6 +141,12 @@
         if (el.dataset.list) v = v.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
         if (['popToRootSeconds', 'clipboardDays', 'clipboardMax'].includes(key)) v = Number(v);
         await set({ [key]: v });
+        if (key === 'winKeyOpens') {
+          const info = body.querySelector('#hotkey-info');
+          if (info) info.textContent = hotkeyInfo(F.settings);
+          const hk = body.querySelector('[data-set="hotkey"]');
+          if (hk) hk.disabled = v;
+        }
         if (key === 'anthropicKey' || key === 'geminiKey') {
           F.toast('Key saved — loading models…', 'animated');
           await F.loadModels();
@@ -218,7 +226,7 @@
 
 A free, open launcher for Windows inspired by Raycast — with **Claude** and **Gemini** built in.
 
-**Open Flare anytime:** tap the **Windows key** or press **${F.esc(F.settings.hotkey || 'Alt+Space')}**.
+**Open Flare anytime:** ${F.settings.winKeyOpens !== false ? 'tap the **Windows key**' : `press **${F.esc(F.settings.hotkey || 'Alt+Space')}**`}.
 
 Then just start typing: apps, commands, math, a URL, or a question for AI (press **Tab** to ask).
 
@@ -240,7 +248,7 @@ Press **Enter** to add your AI keys, or **Ctrl+T** for the full Feature Tour.`,
     {
       section: 'Basics',
       items: [
-        ['Root Search', { name: 'Search', tint: 'red' }, null, `Tap **Win** or press **Alt+Space**. Type a few letters of any app or command — fuzzy matching means \`vsc\` finds *Visual Studio Code*. Results you use often float to the top.\n\n- **↑ ↓** move, **Enter** opens\n- **Esc** goes back / closes\n- Paste a URL like \`github.com\` and press Enter to open it`],
+        ['Root Search', { name: 'Search', tint: 'red' }, null, `Tap **Win** (or press **Alt+Space** if you turn the Windows key off in Settings). Type a few letters of any app or command — fuzzy matching means \`vsc\` finds *Visual Studio Code*. Results you use often float to the top.\n\n- **↑ ↓** move, **Enter** opens\n- **Esc** goes back / closes\n- Paste a URL like \`github.com\` and press Enter to open it`],
         ['Action Panel', { name: 'Command', tint: 'red' }, null, `Press **Ctrl+K** on any item to see everything you can do with it — copy, paste, pin, delete, edit, show in Explorer…\n\nMost actions have their own shortcut shown on the right, e.g. **Ctrl+Enter** is always the second action.`],
         ['Favorites, Aliases & Hotkeys', { name: 'Star', tint: 'yellow' }, null, `On any root item press **Ctrl+K** and choose:\n\n- **Add to Favorites** (Ctrl+Shift+F) — pinned at the top of root search\n- **Set Alias** — e.g. \`cb\` for Clipboard History\n- **Set Hotkey** — run the command from anywhere, e.g. Ctrl+Alt+G for grammar fixing\n\nManage them all in **Settings → Extensions**.`],
         ['Calculator', { name: 'Calculator', tint: 'orange' }, null, `Type math straight into root search:\n\n- \`2^10 / 4\`, \`sqrt(144) + 5%\`, \`15% of 80\`\n- Units: \`5 km to miles\`, \`72 F to C\`, \`3 cups to ml\`, \`1 GB to MB\`\n- Currency (live rates): \`100 USD to EUR\`, \`$50 in GBP\`\n\nEnter copies the answer.`],

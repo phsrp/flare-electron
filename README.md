@@ -9,7 +9,7 @@ npm install
 npm start
 ```
 
-Then **tap the Windows key** (or press **Alt+Space**) to open Flare. On first launch a Welcome screen appears. Press **Enter** to add your AI keys, or **Ctrl+T** for the in-app Feature Tour.
+Then **tap the Windows key** to open Flare. On first launch a Welcome screen appears. Press **Enter** to add your AI keys, or **Ctrl+T** for the in-app Feature Tour.
 
 > Note: npm 11 may block install scripts. If `npm start` says Electron failed to install, run `node node_modules/electron/install.js` once.
 
@@ -23,7 +23,7 @@ To build an installer: `npm run dist` (output goes to `dist/`).
 
 | What | How |
 |---|---|
-| **Open Flare** | Tap **Win**, or press **Alt+Space**. Both can be changed in Settings → General. |
+| **Open Flare** | Tap **Win**. If you turn the Windows key off in Settings → General, **Alt+Space** (or a hotkey you choose) opens Flare instead. While the Windows key is on, Alt+Space is left free for other apps. |
 | **Search** | Type part of any app or command name. Fuzzy matching means `vsc` finds *Visual Studio Code*. Things you use often rank higher. |
 | **Action panel** | **Ctrl+K** on any item lists everything you can do with it. **Enter** runs the first action, **Ctrl+Enter** the second. |
 | **Go back / close** | **Esc**. Backspace on an empty search bar also goes back. |
@@ -96,7 +96,7 @@ Set keys in **Settings → AI**. Keys are encrypted with Windows' data protectio
 
 ### The Windows key
 
-Tapping **Win** on its own opens Flare instead of Start. Win combinations such as Win+E, Win+L, Win+Tab and Win+D still work. For the real Start menu, press **Ctrl+Esc** or run the *Open Start Menu* command. You can turn this off in Settings → General.
+Tapping **Win** on its own opens Flare instead of Start. Win combinations such as Win+E, Win+L, Win+Tab and Win+D still work. For the real Start menu, press **Ctrl+Esc** or run the *Open Start Menu* command. You can turn this off in Settings → General; Alt+Space then opens Flare instead.
 
 How it works: when Win goes down, Flare injects an unassigned key (VK 0xE8). Windows then treats the press as a combination and doesn't open Start. If Win comes back up with nothing else pressed, Flare opens.
 

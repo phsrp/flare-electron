@@ -68,7 +68,7 @@ function setSettings(patch) {
   const toSave = { ...next };
   for (const k of SECRET_KEYS) toSave[k] = encrypt(next[k]);
   store.save('settings', toSave);
-  if ('hotkey' in patch || 'hotkeys' in patch) registerHotkeys();
+  if ('hotkey' in patch || 'hotkeys' in patch || 'winKeyOpens' in patch) registerHotkeys();
   if ('launchAtLogin' in patch) app.setLoginItemSettings({ openAtLogin: !!next.launchAtLogin });
   if ('snippetExpansion' in patch) snippets.setEnabled(!!next.snippetExpansion);
   if ('winKeyOpens' in patch) winkey.setEnabled(!!next.winKeyOpens);
@@ -147,6 +147,7 @@ const ownHwnd = (w) => Number(w.getNativeWindowHandle().readBigUInt64LE(0));
 // hidden: "hidden" means parked: fully transparent, click-through, with focus handed back to the previous app.
 let parked = false;
 let fadeTimer, readyTimer, hiding = false;
+const FADE_MS = 110; // open and close fade at the same speed
 const isShown = () => !!launcher && launcher.isVisible() && !parked && !hiding;
 
 function park() {
@@ -168,9 +169,10 @@ function showLauncher(payload) {
   const x = Math.round(d.x + (d.width - SIZE.width) / 2);
   const y = Math.round(d.y + d.height * 0.22);
   const wasShown = isShown();
+  const midFade = hiding; // reopened while still fading out: fade straight back in, content is still current
   clearInterval(fadeTimer);
   hiding = false;
-  if (!wasShown) launcher.setOpacity(0); // stay invisible until the fresh view is painted
+  if (!wasShown && !midFade) launcher.setOpacity(0); // stay invisible until the fresh view is painted
   parked = false;
   launcher.setIgnoreMouseEvents(false);
   launcher.setBounds({ x, y, ...SIZE });
@@ -178,8 +180,9 @@ function showLauncher(payload) {
   launcher.focus();
   // Opened from the keyboard hook (Win key) Windows may refuse focus; force it.
   if (!launcher.isFocused()) native.focus(ownHwnd(launcher));
-  launcher.webContents.send('shown', { ...(payload || {}), animate: !wasShown });
+  launcher.webContents.send('shown', { ...(payload || {}), animate: !wasShown && !midFade });
   if (wasShown) launcher.setOpacity(1);
+  else if (midFade) fade(launcher, launcher.getOpacity(), 1, FADE_MS);
   else {
     app.emit('flare-shown');
     // The renderer calls launcher.ready once the fresh view is painted; fall back in case it doesn't.
@@ -188,10 +191,10 @@ function showLauncher(payload) {
   }
 }
 
-// Appear all at once (no fade) once the renderer has painted the fresh view.
+// Fade in once the renderer has painted the fresh view (so the old view never shows).
 function reveal() {
   clearTimeout(readyTimer);
-  if (launcher && !parked && !hiding) launcher.setOpacity(1);
+  if (launcher && !parked && !hiding && launcher.getOpacity() === 0) fade(launcher, 0, 1, FADE_MS);
 }
 
 function fade(win, from, to, ms, done) {
@@ -222,7 +225,7 @@ function hideLauncher(instant = false) {
   }
   if (hiding) return;
   hiding = true;
-  fade(launcher, launcher.getOpacity(), 0, 50, finish);
+  fade(launcher, launcher.getOpacity(), 0, FADE_MS, finish);
 }
 
 function toggleLauncher() {
@@ -380,14 +383,19 @@ function confetti() {
 // ---------------- hotkeys ----------------
 const DIRECT = /^(wm:|system:)/;
 
+const winKeyActive = (s = getSettings()) => s.winKeyOpens !== false && winkey.available();
+
 function registerHotkeys() {
   globalShortcut.unregisterAll();
   const s = getSettings();
   const failed = [];
-  try {
-    if (!globalShortcut.register(s.hotkey || 'Alt+Space', toggleLauncher)) failed.push(s.hotkey);
-  } catch {
-    failed.push(s.hotkey);
+  // While the Windows key opens Flare, the Flare hotkey (Alt+Space) is left free for other apps.
+  if (!winKeyActive(s)) {
+    try {
+      if (!globalShortcut.register(s.hotkey || 'Alt+Space', toggleLauncher)) failed.push(s.hotkey);
+    } catch {
+      failed.push(s.hotkey);
+    }
   }
   for (const [id, acc] of Object.entries(s.hotkeys || {})) {
     if (!acc) continue;
@@ -754,7 +762,7 @@ ipcMain.handle('call', async (e, method, args) => {
 function createTray() {
   const img = nativeImage.createFromBuffer(png(32));
   tray = new Tray(img);
-  tray.setToolTip('Flare — ' + (getSettings().hotkey || 'Alt+Space'));
+  tray.setToolTip('Flare — ' + (winKeyActive() ? 'tap Win' : getSettings().hotkey || 'Alt+Space'));
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: 'Open Flare', click: () => showLauncher() },

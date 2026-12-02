@@ -65,4 +65,4 @@ function start(isEnabled, tapHandler) {
   hook.start();
 }
 
-module.exports = { start, setEnabled: (v) => (enabled = !!v) };
+module.exports = { start, setEnabled: (v) => (enabled = !!v), available: () => !!hook.get() };

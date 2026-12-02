@@ -254,3 +254,4 @@ kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; 
 .dialog-buttons { display: flex; gap: 8px; width: 100%; margin-top: 12px; }
 .dialog-buttons .btn { flex: 1; justify-content: center; }
 .dialog-buttons .btn.danger { background: #ff453a; color: #fff; border-color: transparent; }
+.set-ctl input:disabled { opacity: 0.45; cursor: not-allowed; }
