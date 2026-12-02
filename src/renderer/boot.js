@@ -9,19 +9,8 @@
 
   let hiddenAt = 0;
 
-  // Play the open animation: snap to the start state, paint it, then ease in while the window fades in.
-  const animateIn = () => {
-    const app = F.el.app;
-    app.classList.add('pre', 'no-anim');
-    void app.offsetWidth;
-    requestAnimationFrame(() => {
-      app.classList.remove('no-anim');
-      requestAnimationFrame(() => {
-        app.classList.remove('pre');
-        F.call('launcher.ready');
-      });
-    });
-  };
+  // Once the fresh frame is painted, tell the main process to fade the window in (same quick fade as closing).
+  const animateIn = () => requestAnimationFrame(() => requestAnimationFrame(() => F.call('launcher.ready')));
 
   F.on('shown', async (payload = {}) => {
     if (payload.animate) animateIn();

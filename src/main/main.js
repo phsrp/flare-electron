@@ -179,7 +179,7 @@ function fade(win, from, to, ms, done) {
 }
 function fadeIn() {
   clearTimeout(readyTimer);
-  if (launcher && launcher.isVisible() && !hiding) fade(launcher, launcher.getOpacity(), 1, 70);
+  if (launcher && launcher.isVisible() && !hiding) fade(launcher, launcher.getOpacity(), 1, 50);
 }
 
 function hideLauncher(instant = false) {

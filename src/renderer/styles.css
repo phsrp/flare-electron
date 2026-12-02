@@ -48,10 +48,7 @@ button { font: inherit; color: inherit; }
 .app {
   position: absolute; inset: 12px; display: flex; flex-direction: column;
   background: var(--bg); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden;
-  transform-origin: 50% 30%; transition: transform 90ms cubic-bezier(.2, .9, .3, 1), opacity 90ms ease-out;
 }
-.app.pre { transform: scale(.965) translateY(-4px); opacity: 0; }
-.app.no-anim { transition: none; }
 
 /* ---------- search bar ---------- */
 .searchbar { display: flex; align-items: center; gap: 10px; height: 58px; padding: 0 16px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
