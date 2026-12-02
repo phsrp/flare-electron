@@ -108,6 +108,7 @@ function createLauncher() {
     webPreferences: { preload: PRELOAD, contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false },
   });
   launcher.setAlwaysOnTop(true, 'pop-up-menu');
+  native.disableTransitions(ownHwnd(launcher));
   launcher.loadFile(path.join(RENDERER, 'index.html'));
   launcher.on('blur', () => {
     if (!pinnedOpen && !DEV && launcher.isVisible()) hideLauncher();
@@ -268,6 +269,7 @@ function createHud() {
   });
   hudWin.setIgnoreMouseEvents(true);
   hudWin.setAlwaysOnTop(true, 'screen-saver');
+  native.disableTransitions(ownHwnd(hudWin));
   hudWin.loadFile(path.join(RENDERER, 'hud.html'));
 }
 

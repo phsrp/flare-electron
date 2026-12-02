@@ -37,6 +37,7 @@ try {
     GetAsyncKeyState: user32.func('int16_t __stdcall GetAsyncKeyState(int vk)'),
     LockWorkStation: user32.func('bool __stdcall LockWorkStation()'),
     DwmGetWindowAttributeRect: dwmapi.func('long __stdcall DwmGetWindowAttribute(intptr_t hwnd, uint32_t attr, _Out_ RECT *rect, uint32_t size)'),
+    DwmSetWindowAttributeInt: dwmapi.func('long __stdcall DwmSetWindowAttribute(intptr_t hwnd, uint32_t attr, const int *value, uint32_t size)'),
     DwmGetWindowAttributeInt: dwmapi.func('long __stdcall DwmGetWindowAttribute(intptr_t hwnd, uint32_t attr, _Out_ int *value, uint32_t size)'),
     OpenProcess: kernel32.func('intptr_t __stdcall OpenProcess(uint32_t access, bool inherit, uint32_t pid)'),
     CloseHandle: kernel32.func('bool __stdcall CloseHandle(intptr_t h)'),
@@ -177,6 +178,16 @@ function place(hwnd, rect) {
   );
 }
 
+// Turn off Windows' own zoom-in/zoom-out animation when this window is shown or hidden.
+function disableTransitions(hwnd) {
+  if (!k) return false;
+  try {
+    return W.DwmSetWindowAttributeInt(hwnd, 3 /* DWMWA_TRANSITIONS_FORCEDISABLED */, [1], 4) === 0;
+  } catch {
+    return false;
+  }
+}
+
 function visibleRect(hwnd) {
   const { ext } = frame(hwnd);
   return { x: ext.left, y: ext.top, width: ext.right - ext.left, height: ext.bottom - ext.top };
@@ -208,5 +219,5 @@ function emptyRecycleBin() {
 module.exports = {
   available, VK, tap, combo, paste, copy, releaseModifiers,
   foreground, focus, title, listWindows, place, visibleRect, show, closeWindow,
-  lock, sleep, emptyRecycleBin, processPath,
+  lock, sleep, emptyRecycleBin, processPath, disableTransitions,
 };
