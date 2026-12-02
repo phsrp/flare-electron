@@ -76,7 +76,10 @@ function setSettings(patch) {
   if ('snippetExpansion' in patch) snippets.setEnabled(!!next.snippetExpansion);
   if ('winKeyOpens' in patch) winkey.setEnabled(!!next.winKeyOpens);
   if ('winVClipboard' in patch || 'winHDictation' in patch) applyWinShortcuts();
-  if ('theme' in patch) nativeTheme.themeSource = themeMode(next.theme);
+  if ('theme' in patch) {
+    nativeTheme.themeSource = themeMode(next.theme);
+    if (isGlass() && launcher && !launcher.isDestroyed()) native.borderColor(ownHwnd(launcher), themeFrame(next.theme));
+  }
   if ('glass' in patch) setTimeout(rebuildLauncher, 50);
   if ('fileRoots' in patch) files.index(next.fileRoots);
   if ('mcpServers' in patch) applyMcpConfig();
@@ -85,6 +88,8 @@ function setSettings(patch) {
 }
 
 // Named themes (Rosé Pine) map onto Windows' dark/light mode for native parts and the other windows.
+// Glass windows get their outer edge from Windows, so named themes color it to match.
+const themeFrame = (t) => ({ rosepine: '#ebbcba', 'rosepine-moon': '#ea9a97', 'rosepine-dawn': '#d7827e' })[t] || null;
 const themeMode = (t) => ({ rosepine: 'dark', 'rosepine-moon': 'dark', 'rosepine-dawn': 'light' })[t] || t || 'system';
 
 function publicSettings() {
@@ -128,6 +133,7 @@ function createLauncher() {
   if (glass) {
     launcher.setBackgroundMaterial('acrylic');
     native.roundCorners(ownHwnd(launcher));
+    native.borderColor(ownHwnd(launcher), themeFrame(getSettings().theme));
   }
   launcher.loadFile(path.join(RENDERER, 'index.html'));
   // Show it once, parked (invisible), so even the first open skips Windows' fade-in.

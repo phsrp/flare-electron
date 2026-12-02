@@ -305,7 +305,6 @@ kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; 
   --bg: rgba(25, 23, 36, 0.98);
   --bg-solid: #191724;
   --border: #26233a;
-  --frame: #403d52;
   --text: #e0def4;
   --text-2: #908caa;
   --text-3: #6e6a86;
@@ -320,7 +319,6 @@ kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; 
   --bg: rgba(35, 33, 54, 0.98);
   --bg-solid: #232136;
   --border: #393552;
-  --frame: #44415a;
   --text: #e0def4;
   --text-2: #908caa;
   --text-3: #6e6a86;
@@ -335,7 +333,6 @@ kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; 
   --bg: rgba(250, 244, 237, 0.98);
   --bg-solid: #faf4ed;
   --border: #f2e9e1;
-  --frame: #dfdad9;
   --text: #575279;
   --text-2: #797593;
   --text-3: #9893a5;
@@ -355,7 +352,6 @@ kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; 
   --hover: rgba(110, 106, 134, 0.15);
   --field: rgba(110, 106, 134, 0.17);
   --kbd: rgba(110, 106, 134, 0.26);
-  --frame: rgba(196, 167, 231, 0.22);
   --rim: rgba(224, 222, 244, 0.16);
   --sheen: rgba(235, 188, 186, 0.06);
 }
@@ -367,7 +363,6 @@ kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; 
   --hover: rgba(110, 106, 134, 0.16);
   --field: rgba(110, 106, 134, 0.18);
   --kbd: rgba(110, 106, 134, 0.28);
-  --frame: rgba(196, 167, 231, 0.24);
   --rim: rgba(224, 222, 244, 0.16);
   --sheen: rgba(234, 154, 151, 0.06);
 }
@@ -379,7 +374,15 @@ kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; 
   --hover: rgba(255, 250, 243, 0.4);
   --field: rgba(255, 250, 243, 0.5);
   --kbd: rgba(242, 233, 225, 0.85);
-  --frame: rgba(144, 122, 169, 0.22);
   --rim: rgba(255, 255, 255, 0.8);
   --sheen: rgba(255, 255, 255, 0.3);
 }
+
+/* Rosé Pine desktops use a solid rose outline and rounder corners (glass windows get Windows' own corners). */
+:root[data-palette^='rosepine'] { --radius: 22px; }
+:root[data-palette='rosepine'],
+:root.glass[data-palette='rosepine'] { --frame: #ebbcba; }
+:root[data-palette='rosepine-moon'],
+:root.glass[data-palette='rosepine-moon'] { --frame: #ea9a97; }
+:root[data-palette='rosepine-dawn'],
+:root.glass[data-palette='rosepine-dawn'] { --frame: #d7827e; }

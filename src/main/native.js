@@ -224,6 +224,18 @@ function keyHook(onKey) {
 }
 
 // Windows 11 rounded corners for a frameless window (DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND).
+// Windows 11 window border color (DWMWA_BORDER_COLOR). hex like '#ebbcba', or null for the system default.
+function borderColor(hwnd, hex) {
+  if (!k) return false;
+  try {
+    const n = hex ? parseInt(hex.slice(1), 16) : -1; // -1 = DWMWA_COLOR_DEFAULT (0xFFFFFFFF)
+    const colorref = hex ? ((n >> 16) & 255) | (n & 0xff00) | ((n & 255) << 16) : -1; // COLORREF is 0x00BBGGRR
+    return W.DwmSetWindowAttributeInt(hwnd, 34, [colorref], 4) === 0;
+  } catch {
+    return false;
+  }
+}
+
 function roundCorners(hwnd) {
   if (!k) return false;
   try {
@@ -264,5 +276,5 @@ function emptyRecycleBin() {
 module.exports = {
   available, VK, tap, combo, paste, copy, releaseModifiers,
   foreground, clipboardSeq, focus, title, listWindows, place, visibleRect, show, closeWindow,
-  lock, sleep, emptyRecycleBin, processPath, disableTransitions, roundCorners, keyHook,
+  lock, sleep, emptyRecycleBin, processPath, disableTransitions, roundCorners, borderColor, keyHook,
 };
