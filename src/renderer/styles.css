@@ -48,7 +48,7 @@ button { font: inherit; color: inherit; }
 .app {
   position: absolute; inset: 12px; display: flex; flex-direction: column;
   background: var(--bg); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden;
-  transform-origin: 50% 30%; transition: transform 160ms cubic-bezier(.2, .9, .3, 1), opacity 160ms ease-out;
+  transform-origin: 50% 30%; transition: transform 90ms cubic-bezier(.2, .9, .3, 1), opacity 90ms ease-out;
 }
 .app.pre { transform: scale(.965) translateY(-4px); opacity: 0; }
 .app.no-anim { transition: none; }

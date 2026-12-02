@@ -156,7 +156,7 @@ function showLauncher(payload) {
   else {
     // The renderer calls launcher.ready once its first frame is painted; fall back in case it doesn't.
     clearTimeout(readyTimer);
-    readyTimer = setTimeout(fadeIn, 150);
+    readyTimer = setTimeout(fadeIn, 100);
   }
 }
 
@@ -179,7 +179,7 @@ function fade(win, from, to, ms, done) {
 }
 function fadeIn() {
   clearTimeout(readyTimer);
-  if (launcher && launcher.isVisible() && !hiding) fade(launcher, launcher.getOpacity(), 1, 120);
+  if (launcher && launcher.isVisible() && !hiding) fade(launcher, launcher.getOpacity(), 1, 70);
 }
 
 function hideLauncher(instant = false) {
@@ -197,7 +197,7 @@ function hideLauncher(instant = false) {
   }
   if (hiding) return;
   hiding = true;
-  fade(launcher, launcher.getOpacity(), 0, 80, finish);
+  fade(launcher, launcher.getOpacity(), 0, 50, finish);
 }
 
 function toggleLauncher() {
