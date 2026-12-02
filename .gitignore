@@ -5,3 +5,4 @@ out/
 .env
 .env.*
 assets/icon.png
+.film/

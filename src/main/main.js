@@ -104,14 +104,23 @@ function createLauncher() {
     maximizable: false,
     minimizable: false,
     hasShadow: false,
+    type: 'toolbar', // tool window: stays out of Alt+Tab while parked
     backgroundColor: '#00000000',
     webPreferences: { preload: PRELOAD, contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false },
   });
   launcher.setAlwaysOnTop(true, 'pop-up-menu');
   native.disableTransitions(ownHwnd(launcher));
   launcher.loadFile(path.join(RENDERER, 'index.html'));
+  // Show it once, parked (invisible), so even the first open skips Windows' fade-in.
+  launcher.once('ready-to-show', () => {
+    if (launcher.isVisible()) return;
+    parked = true;
+    launcher.setOpacity(0);
+    launcher.setIgnoreMouseEvents(true);
+    launcher.showInactive();
+  });
   launcher.on('blur', () => {
-    if (!pinnedOpen && !DEV && launcher.isVisible()) hideLauncher();
+    if (!pinnedOpen && !DEV && isShown()) hideLauncher();
   });
   if (DEV) {
     launcher.webContents.on('console-message', (e) => {
@@ -134,6 +143,21 @@ function createLauncher() {
 
 const ownHwnd = (w) => Number(w.getNativeWindowHandle().readBigUInt64LE(0));
 
+// Windows fades a window in every time it is shown, so after its first show the launcher is never really
+// hidden: "hidden" means parked: fully transparent, click-through, with focus handed back to the previous app.
+let parked = false;
+let fadeTimer, readyTimer, hiding = false;
+const isShown = () => !!launcher && launcher.isVisible() && !parked && !hiding;
+
+function park() {
+  hiding = false;
+  parked = true;
+  launcher.setOpacity(0);
+  launcher.setIgnoreMouseEvents(true);
+  // A real hide would activate the window underneath; do the same.
+  if (launcher.isFocused() && !(prevHwnd && native.focus(prevHwnd))) launcher.blur();
+}
+
 function showLauncher(payload) {
   if (!launcher) return;
   const fg = native.foreground();
@@ -143,26 +167,33 @@ function showLauncher(payload) {
   const d = screen.getDisplayNearestPoint(cursor).workArea;
   const x = Math.round(d.x + (d.width - SIZE.width) / 2);
   const y = Math.round(d.y + d.height * 0.22);
-  const wasVisible = launcher.isVisible() && !hiding;
+  const wasShown = isShown();
   clearInterval(fadeTimer);
   hiding = false;
-  if (!wasVisible) launcher.setOpacity(0);
+  if (!wasShown) launcher.setOpacity(0); // stay invisible until the fresh view is painted
+  parked = false;
+  launcher.setIgnoreMouseEvents(false);
   launcher.setBounds({ x, y, ...SIZE });
-  launcher.show();
+  if (!launcher.isVisible()) launcher.show();
   launcher.focus();
   // Opened from the keyboard hook (Win key) Windows may refuse focus; force it.
   if (!launcher.isFocused()) native.focus(ownHwnd(launcher));
-  launcher.webContents.send('shown', { ...(payload || {}), animate: !wasVisible });
-  if (wasVisible) launcher.setOpacity(1);
+  launcher.webContents.send('shown', { ...(payload || {}), animate: !wasShown });
+  if (wasShown) launcher.setOpacity(1);
   else {
-    // The renderer calls launcher.ready once its first frame is painted; fall back in case it doesn't.
+    app.emit('flare-shown');
+    // The renderer calls launcher.ready once the fresh view is painted; fall back in case it doesn't.
     clearTimeout(readyTimer);
-    readyTimer = setTimeout(fadeIn, 100);
+    readyTimer = setTimeout(reveal, 100);
   }
 }
 
-// Smooth open/close: fade the window's opacity (the renderer adds a small scale-in on top).
-let fadeTimer, readyTimer, hiding = false;
+// Appear all at once (no fade) once the renderer has painted the fresh view.
+function reveal() {
+  clearTimeout(readyTimer);
+  if (launcher && !parked && !hiding) launcher.setOpacity(1);
+}
+
 function fade(win, from, to, ms, done) {
   clearInterval(fadeTimer);
   const start = Date.now();
@@ -170,26 +201,19 @@ function fade(win, from, to, ms, done) {
   fadeTimer = setInterval(() => {
     if (win.isDestroyed()) return clearInterval(fadeTimer);
     const t = Math.min(1, (Date.now() - start) / ms);
-    const e = 1 - Math.pow(1 - t, 3);
-    win.setOpacity(from + (to - from) * e);
+    win.setOpacity(from + (to - from) * (1 - Math.pow(1 - t, 3)));
     if (t >= 1) {
       clearInterval(fadeTimer);
       if (done) done();
     }
   }, 8);
 }
-function fadeIn() {
-  clearTimeout(readyTimer);
-  if (launcher && launcher.isVisible() && !hiding) fade(launcher, launcher.getOpacity(), 1, 50);
-}
 
 function hideLauncher(instant = false) {
-  if (!launcher || !launcher.isVisible()) return;
+  if (!launcher || !launcher.isVisible() || parked) return;
   clearTimeout(readyTimer);
   const finish = () => {
-    hiding = false;
-    launcher.hide();
-    launcher.setOpacity(1);
+    park();
     launcher.webContents.send('hidden');
   };
   if (instant) {
@@ -202,7 +226,7 @@ function hideLauncher(instant = false) {
 }
 
 function toggleLauncher() {
-  if (launcher.isVisible() && launcher.isFocused() && !hiding) hideLauncher();
+  if (isShown() && launcher.isFocused()) hideLauncher();
   else showLauncher();
 }
 
@@ -227,10 +251,11 @@ async function pasteToFront(text) {
 // Grab the selected text in the front-most app by simulating Ctrl+C.
 async function grabSelection(fromLauncher = true) {
   if (!native.available()) return '';
-  const wasVisible = fromLauncher && launcher.isVisible();
+  const wasVisible = fromLauncher && isShown();
   if (wasVisible) {
     pinnedOpen = true;
-    launcher.hide();
+    launcher.setOpacity(0);
+    launcher.setIgnoreMouseEvents(true);
     await wait(50);
     if (prevHwnd) native.focus(prevHwnd);
     await wait(120);
@@ -254,8 +279,10 @@ async function grabSelection(fromLauncher = true) {
   else clipboard.writeText(prevText || '');
   setTimeout(() => clip.setPaused(false), 300);
   if (wasVisible) {
-    launcher.show();
+    launcher.setIgnoreMouseEvents(false);
+    launcher.setOpacity(1);
     launcher.focus();
+    if (!launcher.isFocused()) native.focus(ownHwnd(launcher));
     pinnedOpen = false;
   }
   return text;
@@ -470,7 +497,7 @@ const methods = {
   'hotkeys.failed': () => registerHotkeys(),
 
   'launcher.hide': () => hideLauncher(),
-  'launcher.ready': () => fadeIn(),
+  'launcher.ready': () => reveal(),
   'launcher.pin': (v) => (pinnedOpen = !!v),
   'launcher.paste': (text) => pasteToFront(text),
   'launcher.copy': (text) => {
@@ -762,7 +789,7 @@ app.whenReady().then(async () => {
   const failed = registerHotkeys();
 
   clip.start(getSettings, () => {
-    if (launcher && launcher.isVisible()) launcher.webContents.send('clipboard-changed');
+    if (isShown()) launcher.webContents.send('clipboard-changed');
   });
   snippets.startExpansion(s.snippetExpansion !== false);
   winkey.start(s.winKeyOpens !== false, () => setTimeout(toggleLauncher, 10));
@@ -779,6 +806,12 @@ app.whenReady().then(async () => {
     if (first || DEV) {
       store.save('welcomed', true);
       showLauncher({ command: first ? 'welcome' : undefined });
+    }
+    if (process.env.FLARE_FILM) {
+      const live = !!process.env.FLARE_FILM_LIVE;
+      if (!live) pinnedOpen = true;
+      require('./film')(launcher, () => showLauncher(), (i) => hideLauncher(i), process.env.FLARE_FILM, live).then(() => app.quit(), (e) => (console.log(e), app.quit()));
+      return;
     }
     if (process.env.FLARE_SMOKE) {
       pinnedOpen = true;

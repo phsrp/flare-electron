@@ -117,7 +117,11 @@ Dev helpers:
 npm run dev                                   # keeps the window open on blur, logs renderer errors
 $env:FLARE_DEBUG=1; npm start                 # logs Win-key hook events
 $env:FLARE_SMOKE="C:\temp\smoke"; npm start   # screenshots every main view, then quits
+$env:FLARE_FILM="C:\temp\film"; npm start     # films the launcher opening at ~60fps, frame by frame
+$env:FLARE_FILM_LIVE=1                        # ...add this to film your next 3 real opens instead
 ```
+
+Why the launcher never really hides: Windows fades a window in every time it's shown. So after startup the launcher stays "shown" but parked, meaning fully transparent and click-through, and opening it just makes it visible in one frame.
 
 ## Not included (vs. Raycast)
 
