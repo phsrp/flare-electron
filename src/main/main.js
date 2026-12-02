@@ -105,7 +105,7 @@ function createLauncher() {
     minimizable: false,
     hasShadow: false,
     backgroundColor: '#00000000',
-    webPreferences: { preload: PRELOAD, contextIsolation: true, nodeIntegration: false, spellcheck: false },
+    webPreferences: { preload: PRELOAD, contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false },
   });
   launcher.setAlwaysOnTop(true, 'pop-up-menu');
   launcher.loadFile(path.join(RENDERER, 'index.html'));
@@ -142,30 +142,73 @@ function showLauncher(payload) {
   const d = screen.getDisplayNearestPoint(cursor).workArea;
   const x = Math.round(d.x + (d.width - SIZE.width) / 2);
   const y = Math.round(d.y + d.height * 0.22);
+  const wasVisible = launcher.isVisible() && !hiding;
+  clearInterval(fadeTimer);
+  hiding = false;
+  if (!wasVisible) launcher.setOpacity(0);
   launcher.setBounds({ x, y, ...SIZE });
   launcher.show();
   launcher.focus();
   // Opened from the keyboard hook (Win key) Windows may refuse focus; force it.
   if (!launcher.isFocused()) native.focus(ownHwnd(launcher));
-  launcher.webContents.send('shown', payload || {});
-}
-
-function hideLauncher() {
-  if (launcher && launcher.isVisible()) {
-    launcher.hide();
-    launcher.webContents.send('hidden');
+  launcher.webContents.send('shown', { ...(payload || {}), animate: !wasVisible });
+  if (wasVisible) launcher.setOpacity(1);
+  else {
+    // The renderer calls launcher.ready once its first frame is painted; fall back in case it doesn't.
+    clearTimeout(readyTimer);
+    readyTimer = setTimeout(fadeIn, 150);
   }
 }
 
+// Smooth open/close: fade the window's opacity (the renderer adds a small scale-in on top).
+let fadeTimer, readyTimer, hiding = false;
+function fade(win, from, to, ms, done) {
+  clearInterval(fadeTimer);
+  const start = Date.now();
+  win.setOpacity(from);
+  fadeTimer = setInterval(() => {
+    if (win.isDestroyed()) return clearInterval(fadeTimer);
+    const t = Math.min(1, (Date.now() - start) / ms);
+    const e = 1 - Math.pow(1 - t, 3);
+    win.setOpacity(from + (to - from) * e);
+    if (t >= 1) {
+      clearInterval(fadeTimer);
+      if (done) done();
+    }
+  }, 8);
+}
+function fadeIn() {
+  clearTimeout(readyTimer);
+  if (launcher && launcher.isVisible() && !hiding) fade(launcher, launcher.getOpacity(), 1, 120);
+}
+
+function hideLauncher(instant = false) {
+  if (!launcher || !launcher.isVisible()) return;
+  clearTimeout(readyTimer);
+  const finish = () => {
+    hiding = false;
+    launcher.hide();
+    launcher.setOpacity(1);
+    launcher.webContents.send('hidden');
+  };
+  if (instant) {
+    clearInterval(fadeTimer);
+    return finish();
+  }
+  if (hiding) return;
+  hiding = true;
+  fade(launcher, launcher.getOpacity(), 0, 80, finish);
+}
+
 function toggleLauncher() {
-  if (launcher.isVisible() && launcher.isFocused()) hideLauncher();
+  if (launcher.isVisible() && launcher.isFocused() && !hiding) hideLauncher();
   else showLauncher();
 }
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function returnToPrevious() {
-  hideLauncher();
+  hideLauncher(true);
   await wait(60);
   if (prevHwnd) native.focus(prevHwnd);
   await wait(90);
@@ -263,7 +306,7 @@ function toggleNotes() {
 }
 
 async function pickColor() {
-  hideLauncher();
+  hideLauncher(true);
   await wait(150);
   const point = screen.getCursorScreenPoint();
   const display = screen.getDisplayNearestPoint(point);
@@ -425,6 +468,7 @@ const methods = {
   'hotkeys.failed': () => registerHotkeys(),
 
   'launcher.hide': () => hideLauncher(),
+  'launcher.ready': () => fadeIn(),
   'launcher.pin': (v) => (pinnedOpen = !!v),
   'launcher.paste': (text) => pasteToFront(text),
   'launcher.copy': (text) => {
@@ -614,13 +658,13 @@ const methods = {
   },
 
   'system.run': async (name) => {
-    hideLauncher();
+    hideLauncher(true);
     const out = await system.commands[name]?.();
     if (typeof out === 'string') hud(out);
     return out;
   },
   'system.layout': async (name) => {
-    hideLauncher();
+    hideLauncher(true);
     await wait(60);
     const msg = system.layout(prevHwnd, name);
     if (typeof msg === 'string') hud(msg);
@@ -636,7 +680,7 @@ const methods = {
 
   'windows.list': () => native.listWindows([process.pid]),
   'windows.focus': async (hwnd) => {
-    hideLauncher();
+    hideLauncher(true);
     await wait(40);
     return native.focus(hwnd);
   },
