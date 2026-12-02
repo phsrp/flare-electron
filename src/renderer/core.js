@@ -25,6 +25,28 @@ const TINTS = {
 };
 F.TINTS = TINTS;
 
+// Rosé Pine (rosepinetheme.com). Theme value -> Windows light/dark mode, accent, and icon tile colors.
+const ROSE = {
+  base: { love: '#eb6f92', gold: '#f6c177', rose: '#ebbcba', pine: '#31748f', foam: '#9ccfd8', iris: '#c4a7e7', muted: '#6e6a86', ink: '#191724' },
+  moon: { love: '#eb6f92', gold: '#f6c177', rose: '#ea9a97', pine: '#3e8fb0', foam: '#9ccfd8', iris: '#c4a7e7', muted: '#6e6a86', ink: '#232136' },
+  dawn: { love: '#b4637a', gold: '#ea9d34', rose: '#d7827e', pine: '#286983', foam: '#56949f', iris: '#907aa9', muted: '#9893a5', ink: '#faf4ed' },
+};
+const roseTints = (c) => ({
+  red: c.love, pink: c.love, orange: c.gold, yellow: c.gold, brown: c.rose, green: c.foam, mint: c.foam, teal: c.foam,
+  blue: c.pine, indigo: c.iris, purple: c.iris, gray: c.muted,
+});
+F.THEMES = {
+  rosepine: { mode: 'dark', accent: ROSE.base.rose, tints: roseTints(ROSE.base) },
+  'rosepine-moon': { mode: 'dark', accent: ROSE.moon.rose, tints: roseTints(ROSE.moon) },
+  'rosepine-dawn': { mode: 'light', accent: ROSE.dawn.rose, tints: roseTints(ROSE.dawn) },
+};
+// White glyphs on dark tiles, dark glyphs on pale ones (Rosé Pine's gold/foam/rose are light).
+const glyphOn = (hex) => {
+  const n = parseInt(hex.slice(1), 16);
+  const lum = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+  return lum > 0.62 ? '#191724' : '#fff';
+};
+
 F.icon = (spec, size = 20) => {
   if (!spec) return `<span class="ic" style="width:${size}px;height:${size}px"></span>`;
   if (typeof spec === 'string') {
@@ -34,8 +56,10 @@ F.icon = (spec, size = 20) => {
   }
   if (spec.color) return `<span class="ic swatch" style="width:${size}px;height:${size}px;background:${F.esc(spec.color)}"></span>`;
   if (spec.name) {
-    const tint = TINTS[spec.tint] || spec.tint || TINTS.gray;
-    return `<span class="ic tile" style="width:${size}px;height:${size}px;background:${tint}">${F.svg(spec.name, Math.round(size * 0.62))}</span>`;
+    const palette = F.THEMES[F.settings?.theme]?.tints;
+    const tint = palette?.[spec.tint] || TINTS[spec.tint] || spec.tint || TINTS.gray;
+    const fg = palette && /^#[0-9a-f]{6}$/i.test(tint) ? `;color:${glyphOn(tint)}` : '';
+    return `<span class="ic tile" style="width:${size}px;height:${size}px;background:${tint}${fg}">${F.svg(spec.name, Math.round(size * 0.62))}</span>`;
   }
   return '';
 };
@@ -815,10 +839,17 @@ document.addEventListener('mousedown', (e) => {
 // ---------------------------------------------------------------- theme
 F.applyTheme = (dark) => {
   const t = F.settings.theme || 'system';
-  const isDark = t === 'system' ? dark ?? window.matchMedia('(prefers-color-scheme: dark)').matches : t === 'dark';
-  document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
-  document.documentElement.classList.toggle('glass', !!F.settings.glass);
-  document.documentElement.style.setProperty('--accent', F.settings.accent || '#ff6363');
+  const named = F.THEMES[t];
+  const fixed = named ? named.mode : t === 'dark' || t === 'light' ? t : null;
+  const isDark = fixed ? fixed === 'dark' : dark ?? window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const root = document.documentElement;
+  root.dataset.theme = isDark ? 'dark' : 'light';
+  if (named) root.dataset.palette = t;
+  else delete root.dataset.palette;
+  root.classList.toggle('glass', !!F.settings.glass);
+  // A named theme brings its own accent unless you picked a custom one.
+  const accent = F.settings.accent || '#ff6363';
+  root.style.setProperty('--accent', named && accent.toLowerCase() === '#ff6363' ? named.accent : accent);
 };
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => F.applyTheme(e.matches));
 

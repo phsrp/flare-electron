@@ -65,6 +65,18 @@ module.exports = async function smoke(launcher, show, outDir) {
   await js("F.popToRoot(); F.runCommand('kill-process')");
   await wait(1500);
   await shot('17-processes');
+  // FLARE_SMOKE_THEMES=rosepine,dark,… also shoots root search in each theme, with and without glass.
+  // Only the page's copy of the settings changes; nothing is saved.
+  for (const theme of (process.env.FLARE_SMOKE_THEMES || '').split(',').filter(Boolean)) {
+    for (const glass of [false, true]) {
+      await js(`F.settings = { ...F.settings, theme: ${JSON.stringify(theme)}, glass: ${glass} }; F.applyTheme(); F.popToRoot(); F.refresh(true)`);
+      await shot(`theme-${theme}${glass ? '-glass' : ''}`);
+    }
+    await key('k', { ctrl: true });
+    await shot(`theme-${theme}-actions`);
+    await key('Escape');
+  }
+  if (process.env.FLARE_SMOKE_THEMES) await js(`F.call('settings.get').then((s) => { F.settings = s; F.applyTheme(); F.popToRoot(); })`);
   const state = await js(`(async () => { const t = performance.now(); const n = (await F.call('emoji.list')).length; return JSON.stringify({apps: F.data.apps.length, cmds: F.allCommands().length, emoji: n, emojiMs: Math.round(performance.now() - t), theme: document.documentElement.dataset.theme, forcedColors: matchMedia('(forced-colors: active)').matches, prefersDark: matchMedia('(prefers-color-scheme: dark)').matches}); })()`);
   const { globalShortcut } = require('electron');
   const altSpace = globalShortcut.isRegistered('Alt+Space');

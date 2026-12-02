@@ -47,7 +47,10 @@
     const dark = matchMedia('(prefers-color-scheme: dark)');
     const theme = () => (document.documentElement.dataset.theme = dark.matches ? 'dark' : 'light');
     theme(); dark.addEventListener('change', theme);
-    window.flare.on('settings-changed', (s) => { document.documentElement.dataset.theme = s.theme === 'system' ? (dark.matches ? 'dark' : 'light') : s.theme; });
+    // Flare maps every theme onto Windows' dark/light mode, so prefers-color-scheme is always right here.
+    const palette = (s) => (/^rosepine/.test(s.theme || '') ? (document.documentElement.dataset.palette = s.theme) : delete document.documentElement.dataset.palette);
+    window.flare.call('settings.get').then(palette);
+    window.flare.on('settings-changed', (s) => (theme(), palette(s)));
 
     let notes = [], active = null, previewing = false, saveTimer;
     const titleOf = (n) => (n.content.split('\n').find((l) => l.trim()) || 'Untitled').replace(/^#+\s*/, '').slice(0, 40);

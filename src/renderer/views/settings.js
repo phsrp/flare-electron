@@ -64,7 +64,7 @@
       row('Windows Key', check('winKeyOpens', s.winKeyOpens !== false, 'Tap the Windows key to open Flare instead of Start'), 'Win + other keys (Win+E, Win+L, Win+Tab…) keep working. Use Ctrl+Esc or the “Open Start Menu” command for the real Start menu.') +
       row('Win + V', check('winVClipboard', s.winVClipboard !== false, "Open Flare Clipboard History instead of Windows'")) +
       row('Win + H', check('winHDictation', s.winHDictation !== false, 'Start Flare Dictation instead of Windows voice typing'), "When Flare isn't running, Windows' own Win+V and Win+H work as usual.") +
-      row('Appearance', select('theme', s.theme, [['system', 'Follow Windows'], ['dark', 'Dark'], ['light', 'Light']])) +
+      row('Appearance', select('theme', s.theme, [['system', 'Follow Windows'], ['dark', 'Dark'], ['light', 'Light'], ['rosepine', 'Rosé Pine'], ['rosepine-moon', 'Rosé Pine Moon'], ['rosepine-dawn', 'Rosé Pine Dawn (light)']])) +
       row('Liquid Glass', check('glass', s.glass, 'See-through frosted glass window'), 'Your desktop shows through, blurred. Works with dark and light. Flare reopens for a moment when you switch it.') +
       row('Accent Color', `<input data-set="accent" type="color" value="${F.esc(s.accent || '#ff6363')}"/>`) +
       row('Startup', check('launchAtLogin', s.launchAtLogin, 'Launch Flare when you sign in')) +

@@ -76,13 +76,16 @@ function setSettings(patch) {
   if ('snippetExpansion' in patch) snippets.setEnabled(!!next.snippetExpansion);
   if ('winKeyOpens' in patch) winkey.setEnabled(!!next.winKeyOpens);
   if ('winVClipboard' in patch || 'winHDictation' in patch) applyWinShortcuts();
-  if ('theme' in patch) nativeTheme.themeSource = next.theme;
+  if ('theme' in patch) nativeTheme.themeSource = themeMode(next.theme);
   if ('glass' in patch) setTimeout(rebuildLauncher, 50);
   if ('fileRoots' in patch) files.index(next.fileRoots);
   if ('mcpServers' in patch) applyMcpConfig();
   broadcast('settings-changed', publicSettings());
   return publicSettings();
 }
+
+// Named themes (Rosé Pine) map onto Windows' dark/light mode for native parts and the other windows.
+const themeMode = (t) => ({ rosepine: 'dark', 'rosepine-moon': 'dark', 'rosepine-dawn': 'light' })[t] || t || 'system';
 
 function publicSettings() {
   const s = getSettings();
@@ -986,7 +989,7 @@ app.on('second-instance', () => showLauncher());
 
 app.whenReady().then(async () => {
   const s = getSettings();
-  nativeTheme.themeSource = s.theme || 'system';
+  nativeTheme.themeSource = themeMode(s.theme);
   try {
     const iconPath = path.join(__dirname, '..', '..', 'assets', 'icon.png');
     if (!fs.existsSync(iconPath)) {

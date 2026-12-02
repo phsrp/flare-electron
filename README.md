@@ -91,7 +91,7 @@ Set keys in **Settings → AI**. Keys are encrypted with Windows' data protectio
 - **Script Commands.** Drop a `.ps1`, `.js`, `.py`, `.bat` or `.cmd` file in the scripts folder and add Raycast-style comments (`@raycast.title`, `@raycast.mode`, `@raycast.argument1`, …). It becomes a command. Two examples are included. *Create Script Command* scaffolds a new one. JavaScript scripts run on Flare's built-in Node.
 - **Utilities.** Generate UUID · Generate Password · Lorem Ipsum · **Confetti** 🎉
 - **Settings** (**Ctrl+,**):
-  - **General:** hotkeys, the Win-key, Win+V and Win+H toggles, theme, **Liquid Glass** (a frosted see-through window), accent color, launch at login, pop-to-root timing.
+  - **General:** hotkeys, the Win-key, Win+V and Win+H toggles, theme (Dark, Light, or Rosé Pine / Moon / Dawn), **Liquid Glass** (a frosted see-through window), accent color, launch at login, pop-to-root timing.
   - **AI:** keys, models, effort level and MCP servers.
   - **Dictation:** set up Whisper, speech model, language, Claude cleanup and the dictionary.
   - **Clipboard:** retention and ignored apps.
