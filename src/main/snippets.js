@@ -26,10 +26,11 @@ function remove(id) {
 }
 
 // Expand placeholders. Returns { text, cursorBack } where cursorBack = chars after {cursor}.
-function render(text) {
+async function render(text) {
   const now = new Date();
+  const clipText = /\{clipboard\}/.test(text) ? await clipboard.readText().catch(() => '') : '';
   let out = text
-    .replace(/\{clipboard\}/g, () => clipboard.readText())
+    .replace(/\{clipboard\}/g, () => clipText)
     .replace(/\{date\}/g, now.toLocaleDateString())
     .replace(/\{time\}/g, now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
     .replace(/\{datetime\}/g, now.toLocaleString())
@@ -47,7 +48,7 @@ function render(text) {
 }
 
 async function pasteText(raw, { placeholders = true } = {}) {
-  const { text, cursorBack } = placeholders ? render(raw) : { text: raw, cursorBack: 0 };
+  const { text, cursorBack } = placeholders ? await render(raw) : { text: raw, cursorBack: 0 };
   await clip.withTemporary(text, async () => {
     await new Promise((r) => setTimeout(r, 60));
     native.paste();

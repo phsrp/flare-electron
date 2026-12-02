@@ -293,22 +293,20 @@ async function grabSelection(fromLauncher = true) {
     await wait(120);
   }
   clip.setPaused(true);
-  const prevText = clipboard.readText();
-  const prevImg = clipboard.readImage();
+  const prev = await clip.snapshot();
   const sentinel = '__flare_sel_' + Date.now();
-  clipboard.writeText(sentinel);
+  await clipboard.writeText(sentinel);
   native.copy();
   let text = '';
   for (let i = 0; i < 10; i++) {
     await wait(30);
-    const cur = clipboard.readText();
+    const cur = await clip.readText();
     if (cur !== sentinel) {
       text = cur;
       break;
     }
   }
-  if (!prevImg.isEmpty() && !prevText) clipboard.writeImage(prevImg);
-  else clipboard.writeText(prevText || '');
+  await clip.restore(prev);
   setTimeout(() => clip.setPaused(false), 300);
   if (wasVisible) {
     launcher.setIgnoreMouseEvents(false);
@@ -648,8 +646,8 @@ const methods = {
   'launcher.ready': () => reveal(),
   'launcher.pin': (v) => (pinnedOpen = !!v),
   'launcher.paste': (text) => pasteToFront(text),
-  'launcher.copy': (text) => {
-    clipboard.writeText(String(text));
+  'launcher.copy': async (text) => {
+    await clipboard.writeText(String(text));
     return true;
   },
   'launcher.hud': (text) => hud(text),
@@ -728,16 +726,16 @@ const methods = {
   },
 
   'clipboard.list': () => clip.list(),
-  'clipboard.copy': (id) => {
+  'clipboard.copy': async (id) => {
     const it = clip.get(id);
-    if (it) clip.write(it);
+    if (it) await clip.write(it);
     return !!it;
   },
   'clipboard.paste': async (id, plain) => {
     const it = clip.get(id);
     if (!it) return false;
     await returnToPrevious();
-    clip.write(it, plain);
+    await clip.write(it, plain);
     await wait(40);
     native.paste();
     return true;
@@ -749,7 +747,7 @@ const methods = {
   'snippets.list': () => snippets.list(),
   'snippets.save': (s) => snippets.save(s),
   'snippets.remove': (id) => snippets.remove(id),
-  'snippets.render': (text) => snippets.render(text).text,
+  'snippets.render': async (text) => (await snippets.render(text)).text,
   'snippets.paste': async (id) => {
     const s = snippets.list().find((x) => x.id === id);
     if (!s) return false;

@@ -20,6 +20,7 @@ try {
 
   W = {
     GetForegroundWindow: user32.func('intptr_t __stdcall GetForegroundWindow()'),
+    GetClipboardSequenceNumber: user32.func('uint32_t __stdcall GetClipboardSequenceNumber()'),
     SetForegroundWindow: user32.func('bool __stdcall SetForegroundWindow(intptr_t hwnd)'),
     ShowWindow: user32.func('bool __stdcall ShowWindow(intptr_t hwnd, int cmd)'),
     IsWindow: user32.func('bool __stdcall IsWindow(intptr_t hwnd)'),
@@ -104,6 +105,11 @@ function psSendKeys(keys) {
 
 const paste = () => combo(VK.CONTROL, VK.V);
 const copy = () => combo(VK.CONTROL, VK.C);
+
+// Changes every time anything is copied; lets the clipboard watcher skip reads when nothing changed.
+function clipboardSeq() {
+  return k ? W.GetClipboardSequenceNumber() : 0;
+}
 
 function foreground() {
   return k ? Number(W.GetForegroundWindow()) : 0;
@@ -257,6 +263,6 @@ function emptyRecycleBin() {
 
 module.exports = {
   available, VK, tap, combo, paste, copy, releaseModifiers,
-  foreground, focus, title, listWindows, place, visibleRect, show, closeWindow,
+  foreground, clipboardSeq, focus, title, listWindows, place, visibleRect, show, closeWindow,
   lock, sleep, emptyRecycleBin, processPath, disableTransitions, roundCorners, keyHook,
 };
