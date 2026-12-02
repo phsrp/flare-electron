@@ -1,0 +1,78 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; cursor: none; background: #000; }
+    #shot { position: fixed; inset: 0; width: 100vw; height: 100vh; }
+    #lens { position: fixed; width: 150px; height: 150px; border-radius: 50%; overflow: hidden; pointer-events: none;
+      box-shadow: 0 0 0 3px #fff, 0 0 0 4px rgba(0,0,0,.4), 0 10px 30px rgba(0,0,0,.4); }
+    #zoom { width: 150px; height: 150px; image-rendering: pixelated; }
+    #cross { position: absolute; left: 70px; top: 70px; width: 10px; height: 10px; box-shadow: 0 0 0 1px #fff, 0 0 0 2px #000; }
+    #label { position: fixed; pointer-events: none; padding: 4px 10px; border-radius: 6px; font: 600 13px 'Cascadia Mono', Consolas, monospace; background: rgba(20,20,22,.9); color: #fff; }
+    #hint { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); padding: 6px 14px; border-radius: 99px; background: rgba(20,20,22,.85); color: #fff; font: 13px 'Segoe UI', sans-serif; }
+  </style>
+</head>
+<body>
+  <canvas id="shot"></canvas>
+  <div id="lens"><canvas id="zoom" width="15" height="15"></canvas><div id="cross"></div></div>
+  <div id="label"></div>
+  <div id="hint">Click to pick a color · Arrow keys nudge · Esc to cancel</div>
+  <script>
+    const shot = document.getElementById('shot');
+    const zoom = document.getElementById('zoom');
+    const lens = document.getElementById('lens');
+    const label = document.getElementById('label');
+    const sctx = shot.getContext('2d', { willReadFrequently: true });
+    const zctx = zoom.getContext('2d');
+    zctx.imageSmoothingEnabled = false;
+    let scale = 1, mx = innerWidth / 2, my = innerHeight / 2, ready = false;
+
+    window.flare.on('capture', ({ image, scale: s }) => {
+      const img = new Image();
+      img.onload = () => {
+        shot.width = img.width; shot.height = img.height;
+        scale = img.width / innerWidth || s;
+        sctx.drawImage(img, 0, 0);
+        ready = true;
+        update();
+      };
+      img.src = image;
+    });
+
+    const hex = (r, g, b) => '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
+    function pixel() {
+      const px = Math.round(mx * scale), py = Math.round(my * scale);
+      const d = sctx.getImageData(px, py, 1, 1).data;
+      return hex(d[0], d[1], d[2]);
+    }
+    function update() {
+      if (!ready) return;
+      const px = Math.round(mx * scale), py = Math.round(my * scale);
+      zctx.clearRect(0, 0, 15, 15);
+      zctx.drawImage(shot, px - 7, py - 7, 15, 15, 0, 0, 15, 15);
+      const right = mx + 190 > innerWidth, down = my + 200 > innerHeight;
+      lens.style.left = (right ? mx - 170 : mx + 20) + 'px';
+      lens.style.top = (down ? my - 170 : my + 20) + 'px';
+      const h = pixel();
+      label.textContent = h.toUpperCase();
+      label.style.left = (right ? mx - 170 : mx + 20) + 38 + 'px';
+      label.style.top = (down ? my - 170 : my + 20) + 158 + 'px';
+      label.style.borderLeft = '14px solid ' + h;
+    }
+    addEventListener('mousemove', (e) => { mx = e.clientX; my = e.clientY; update(); });
+    addEventListener('click', () => ready && window.flare.call('colors.picked', pixel()));
+    addEventListener('keydown', (e) => {
+      const step = e.shiftKey ? 10 : 1;
+      if (e.key === 'Escape') window.flare.call('colors.picked', null);
+      else if (e.key === 'Enter' && ready) window.flare.call('colors.picked', pixel());
+      else if (e.key === 'ArrowLeft') mx -= step / scale;
+      else if (e.key === 'ArrowRight') mx += step / scale;
+      else if (e.key === 'ArrowUp') my -= step / scale;
+      else if (e.key === 'ArrowDown') my += step / scale;
+      update();
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+{
+  "name": "flare",
+  "productName": "Flare",
+  "version": "1.0.0",
+  "description": "A Raycast-style launcher for Windows with Claude and Gemini AI",
+  "main": "src/main/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "dist": "electron-builder --win"
+  },
+  "build": {
+    "appId": "app.flare.launcher",
+    "productName": "Flare",
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icon.png"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "node_modules/**/*",
+      "package.json"
+    ]
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
+    "@google/genai": "^3.6.1",
+    "dompurify": "^3.5.1",
+    "emojibase-data": "^18.0.0",
+    "koffi": "^3.4.0",
+    "lucide": "^1.86.0",
+    "marked": "^18.4.0",
+    "mathjs": "^15.3.0",
+    "uiohook-napi": "^1.5.5"
+  },
+  "devDependencies": {
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0"
+  }
+}

@@ -1,0 +1,100 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file: 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src * data:" />
+  <title>Flare Notes</title>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    html, body { background: var(--bg-solid); }
+    body { display: flex; flex-direction: column; height: 100vh; user-select: none; }
+    .bar { display: flex; align-items: center; gap: 4px; height: 38px; padding: 0 6px 0 10px; border-bottom: 1px solid var(--border); -webkit-app-region: drag; flex-shrink: 0; }
+    .bar select { -webkit-app-region: no-drag; flex: 1; min-width: 0; height: 26px; border: none; background: transparent; color: var(--text); font: 600 13px var(--font); outline: none; }
+    .bar button { -webkit-app-region: no-drag; width: 28px; height: 28px; border: none; background: none; border-radius: 6px; color: var(--text-2); display: grid; place-items: center; cursor: pointer; }
+    .bar button:hover { background: var(--sel); color: var(--text); }
+    .bar button.on { color: var(--accent); }
+    textarea { flex: 1; resize: none; border: none; outline: none; background: transparent; color: var(--text); padding: 14px 16px; font: 14px/1.6 var(--font); user-select: text; }
+    .markdown { flex: 1; overflow: auto; padding: 14px 16px; user-select: text; }
+    .foot { height: 26px; display: flex; align-items: center; padding: 0 12px; font-size: 11.5px; color: var(--text-3); border-top: 1px solid var(--border); flex-shrink: 0; }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <select id="pick" title="Switch note"></select>
+    <button id="new" title="New note (Ctrl+N)"></button>
+    <button id="preview" title="Toggle Markdown preview (Ctrl+P)"></button>
+    <button id="pin" title="Keep on top"></button>
+    <button id="del" title="Delete note"></button>
+    <button id="close" title="Hide (Esc)"></button>
+  </div>
+  <textarea id="editor" placeholder="Start typing… (Markdown supported)" spellcheck="true"></textarea>
+  <article id="view" class="markdown hidden"></article>
+  <div class="foot" id="foot"></div>
+
+  <script src="../../node_modules/lucide/dist/umd/lucide.min.js"></script>
+  <script src="../../node_modules/marked/lib/marked.umd.js"></script>
+  <script src="../../node_modules/dompurify/dist/purify.min.js"></script>
+  <script>
+    const call = (m, ...a) => window.flare.call(m, ...a);
+    const svg = (name) => {
+      const node = lucide.icons[name];
+      return `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${node.map(([t, a]) => `<${t} ${Object.entries(a).map(([k, v]) => `${k}="${v}"`).join(' ')}/>`).join('')}</svg>`;
+    };
+    const $ = (id) => document.getElementById(id);
+    $('new').innerHTML = svg('Plus'); $('preview').innerHTML = svg('Eye'); $('pin').innerHTML = svg('Pin');
+    $('del').innerHTML = svg('Trash2'); $('close').innerHTML = svg('X');
+
+    const dark = matchMedia('(prefers-color-scheme: dark)');
+    const theme = () => (document.documentElement.dataset.theme = dark.matches ? 'dark' : 'light');
+    theme(); dark.addEventListener('change', theme);
+    window.flare.on('settings-changed', (s) => { document.documentElement.dataset.theme = s.theme === 'system' ? (dark.matches ? 'dark' : 'light') : s.theme; });
+
+    let notes = [], active = null, previewing = false, saveTimer;
+    const titleOf = (n) => (n.content.split('\n').find((l) => l.trim()) || 'Untitled').replace(/^#+\s*/, '').slice(0, 40);
+
+    async function load(selectId) {
+      notes = (await call('notes.list')).sort((a, b) => b.updated - a.updated);
+      if (!notes.length) notes = [await call('notes.save', { content: '', updated: Date.now() })];
+      const want = selectId || active?.id || (await call('notes.active'));
+      active = notes.find((n) => n.id === want) || notes[0];
+      call('notes.setActive', active.id);
+      $('pick').innerHTML = notes.map((n) => `<option value="${n.id}" ${n.id === active.id ? 'selected' : ''}>${titleOf(n).replace(/</g, '&lt;')}</option>`).join('');
+      if (document.activeElement !== $('editor') || selectId) $('editor').value = active.content;
+      render();
+    }
+    function render() {
+      $('editor').classList.toggle('hidden', previewing);
+      $('view').classList.toggle('hidden', !previewing);
+      $('preview').classList.toggle('on', previewing);
+      if (previewing) $('view').innerHTML = DOMPurify.sanitize(marked.parse(active.content || '_Empty note_'));
+      const words = (active.content.match(/\S+/g) || []).length;
+      $('foot').textContent = `${words} words · ${active.content.length} characters`;
+    }
+    $('editor').addEventListener('input', () => {
+      active.content = $('editor').value;
+      active.updated = Date.now();
+      render();
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(async () => {
+        await call('notes.save', { id: active.id, content: active.content, updated: active.updated });
+        const opt = $('pick').querySelector(`option[value="${active.id}"]`);
+        if (opt) opt.textContent = titleOf(active);
+      }, 300);
+    });
+    $('pick').onchange = (e) => load(e.target.value);
+    $('new').onclick = async () => { const n = await call('notes.save', { content: '', updated: Date.now() }); previewing = false; await load(n.id); $('editor').focus(); };
+    $('del').onclick = async () => { if (!confirm('Delete this note?')) return; await call('notes.remove', active.id); active = null; load(); };
+    $('preview').onclick = () => { previewing = !previewing; render(); };
+    $('pin').onclick = async () => $('pin').classList.toggle('on', await call('notes.window', 'pin'));
+    $('close').onclick = () => call('notes.window', 'close');
+    addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') call('notes.window', 'close');
+      if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); $('new').click(); }
+      if (e.ctrlKey && e.key.toLowerCase() === 'p') { e.preventDefault(); $('preview').click(); }
+    });
+    window.flare.on('notes-select', (id) => { previewing = false; load(id); });
+    call('notes.window', 'isPinned').then((p) => $('pin').classList.toggle('on', !!p));
+    load().then(() => $('editor').focus());
+  </script>
+</body>
+</html>

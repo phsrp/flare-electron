@@ -1,0 +1,753 @@
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+const {
+  app, BrowserWindow, globalShortcut, ipcMain, screen, Tray, Menu, nativeImage, shell,
+  clipboard, safeStorage, desktopCapturer, nativeTheme, Notification, dialog,
+} = require('electron');
+
+const store = require('./store');
+const native = require('./native');
+const apps = require('./apps');
+const files = require('./files');
+const clip = require('./clipboard');
+const snippets = require('./snippets');
+const winkey = require('./winkey');
+const ai = require('./ai');
+const scripts = require('./scripts');
+const system = require('./system');
+const defaults = require('./defaults');
+const { png } = require('./icon');
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  process.exit(0);
+}
+
+app.setAppUserModelId('app.flare.launcher');
+const DEV = process.argv.includes('--dev');
+const RENDERER = path.join(__dirname, '..', 'renderer');
+const PRELOAD = path.join(__dirname, '..', 'preload.js');
+
+let launcher, notesWin, pickerWin, hudWin, confettiWin, tray;
+let prevHwnd = 0;
+let pinnedOpen = false;
+
+// ---------------- settings (API keys encrypted at rest) ----------------
+const SECRET_KEYS = ['anthropicKey', 'geminiKey'];
+
+function encrypt(v) {
+  if (!v || !safeStorage.isEncryptionAvailable()) return v;
+  return 'enc:' + safeStorage.encryptString(v).toString('base64');
+}
+function decrypt(v) {
+  if (typeof v !== 'string' || !v.startsWith('enc:')) return v;
+  try {
+    return safeStorage.decryptString(Buffer.from(v.slice(4), 'base64'));
+  } catch {
+    return '';
+  }
+}
+
+let settingsCache = null;
+function getSettings() {
+  if (settingsCache) return settingsCache;
+  const raw = store.load('settings', defaults.SETTINGS);
+  const s = { ...defaults.SETTINGS, ...raw, hotkeys: { ...raw.hotkeys } };
+  for (const k of SECRET_KEYS) s[k] = decrypt(s[k]);
+  // Environment variables work as a fallback for keys.
+  if (!s.anthropicKey && process.env.ANTHROPIC_API_KEY) s.anthropicKey = process.env.ANTHROPIC_API_KEY;
+  if (!s.geminiKey && (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY)) s.geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  settingsCache = s;
+  return s;
+}
+
+function setSettings(patch) {
+  const next = { ...getSettings(), ...patch };
+  settingsCache = next;
+  const toSave = { ...next };
+  for (const k of SECRET_KEYS) toSave[k] = encrypt(next[k]);
+  store.save('settings', toSave);
+  if ('hotkey' in patch || 'hotkeys' in patch) registerHotkeys();
+  if ('launchAtLogin' in patch) app.setLoginItemSettings({ openAtLogin: !!next.launchAtLogin });
+  if ('snippetExpansion' in patch) snippets.setEnabled(!!next.snippetExpansion);
+  if ('winKeyOpens' in patch) winkey.setEnabled(!!next.winKeyOpens);
+  if ('theme' in patch) nativeTheme.themeSource = next.theme;
+  if ('fileRoots' in patch) files.index(next.fileRoots);
+  broadcast('settings-changed', publicSettings());
+  return publicSettings();
+}
+
+function publicSettings() {
+  const s = getSettings();
+  return { ...s, hasAnthropic: !!s.anthropicKey, hasGemini: !!s.geminiKey };
+}
+
+// ---------------- windows ----------------
+function broadcast(event, payload) {
+  for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(event, payload);
+}
+
+const SIZE = { width: 780, height: 500 };
+
+function createLauncher() {
+  launcher = new BrowserWindow({
+    ...SIZE,
+    show: false,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: true,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    fullscreenable: false,
+    maximizable: false,
+    minimizable: false,
+    hasShadow: false,
+    backgroundColor: '#00000000',
+    webPreferences: { preload: PRELOAD, contextIsolation: true, nodeIntegration: false, spellcheck: false },
+  });
+  launcher.setAlwaysOnTop(true, 'pop-up-menu');
+  launcher.loadFile(path.join(RENDERER, 'index.html'));
+  launcher.on('blur', () => {
+    if (!pinnedOpen && !DEV && launcher.isVisible()) hideLauncher();
+  });
+  if (DEV) {
+    launcher.webContents.on('console-message', (e) => {
+      const { level, message, lineNumber, sourceId } = e;
+      if (level === 'warning' || level === 'error' || level >= 2) console.log(`[renderer:${level}] ${message} (${(sourceId || '').split('/').pop()}:${lineNumber})`);
+    });
+    launcher.webContents.on('preload-error', (_e, p, err) => console.log('[preload-error]', p, err));
+  }
+  launcher.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  launcher.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith('file://')) {
+      e.preventDefault();
+      shell.openExternal(url);
+    }
+  });
+}
+
+const ownHwnd = (w) => Number(w.getNativeWindowHandle().readBigUInt64LE(0));
+
+function showLauncher(payload) {
+  if (!launcher) return;
+  const fg = native.foreground();
+  const own = BrowserWindow.getAllWindows().map(ownHwnd);
+  if (fg && !own.includes(fg)) prevHwnd = fg;
+  const cursor = screen.getCursorScreenPoint();
+  const d = screen.getDisplayNearestPoint(cursor).workArea;
+  const x = Math.round(d.x + (d.width - SIZE.width) / 2);
+  const y = Math.round(d.y + d.height * 0.22);
+  launcher.setBounds({ x, y, ...SIZE });
+  launcher.show();
+  launcher.focus();
+  // Opened from the keyboard hook (Win key) Windows may refuse focus; force it.
+  if (!launcher.isFocused()) native.focus(ownHwnd(launcher));
+  launcher.webContents.send('shown', payload || {});
+}
+
+function hideLauncher() {
+  if (launcher && launcher.isVisible()) {
+    launcher.hide();
+    launcher.webContents.send('hidden');
+  }
+}
+
+function toggleLauncher() {
+  if (launcher.isVisible() && launcher.isFocused()) hideLauncher();
+  else showLauncher();
+}
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function returnToPrevious() {
+  hideLauncher();
+  await wait(60);
+  if (prevHwnd) native.focus(prevHwnd);
+  await wait(90);
+}
+
+async function pasteToFront(text) {
+  await returnToPrevious();
+  await clip.withTemporary(text, async () => {
+    await wait(40);
+    native.paste();
+  });
+  return true;
+}
+
+// Grab the selected text in the front-most app by simulating Ctrl+C.
+async function grabSelection(fromLauncher = true) {
+  if (!native.available()) return '';
+  const wasVisible = fromLauncher && launcher.isVisible();
+  if (wasVisible) {
+    pinnedOpen = true;
+    launcher.hide();
+    await wait(50);
+    if (prevHwnd) native.focus(prevHwnd);
+    await wait(120);
+  }
+  clip.setPaused(true);
+  const prevText = clipboard.readText();
+  const prevImg = clipboard.readImage();
+  const sentinel = '__flare_sel_' + Date.now();
+  clipboard.writeText(sentinel);
+  native.copy();
+  let text = '';
+  for (let i = 0; i < 10; i++) {
+    await wait(30);
+    const cur = clipboard.readText();
+    if (cur !== sentinel) {
+      text = cur;
+      break;
+    }
+  }
+  if (!prevImg.isEmpty() && !prevText) clipboard.writeImage(prevImg);
+  else clipboard.writeText(prevText || '');
+  setTimeout(() => clip.setPaused(false), 300);
+  if (wasVisible) {
+    launcher.show();
+    launcher.focus();
+    pinnedOpen = false;
+  }
+  return text;
+}
+
+function createHud() {
+  hudWin = new BrowserWindow({
+    width: 420, height: 64, show: false, frame: false, transparent: true, resizable: false, skipTaskbar: true,
+    alwaysOnTop: true, focusable: false, hasShadow: false,
+    webPreferences: { preload: PRELOAD, contextIsolation: true },
+  });
+  hudWin.setIgnoreMouseEvents(true);
+  hudWin.setAlwaysOnTop(true, 'screen-saver');
+  hudWin.loadFile(path.join(RENDERER, 'hud.html'));
+}
+
+let hudTimer;
+function hud(text) {
+  if (!hudWin) return;
+  const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  hudWin.setBounds({ x: Math.round(d.x + (d.width - 420) / 2), y: Math.round(d.y + d.height - 120), width: 420, height: 64 });
+  hudWin.webContents.send('hud', { text, theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light' });
+  hudWin.showInactive();
+  clearTimeout(hudTimer);
+  hudTimer = setTimeout(() => hudWin.hide(), 1600);
+}
+
+function toggleNotes() {
+  if (notesWin && !notesWin.isDestroyed()) {
+    if (notesWin.isVisible()) notesWin.hide();
+    else {
+      notesWin.show();
+      notesWin.focus();
+    }
+    return;
+  }
+  const b = store.load('notes-bounds', null);
+  notesWin = new BrowserWindow({
+    width: 380, height: 460, minWidth: 260, minHeight: 200, ...(b || {}),
+    frame: false, transparent: false, alwaysOnTop: true, skipTaskbar: false,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#ffffff',
+    title: 'Flare Notes',
+    webPreferences: { preload: PRELOAD, contextIsolation: true, spellcheck: true },
+  });
+  notesWin.loadFile(path.join(RENDERER, 'notes.html'));
+  const saveBounds = () => store.save('notes-bounds', notesWin.getBounds());
+  notesWin.on('moved', saveBounds);
+  notesWin.on('resized', saveBounds);
+}
+
+async function pickColor() {
+  hideLauncher();
+  await wait(150);
+  const point = screen.getCursorScreenPoint();
+  const display = screen.getDisplayNearestPoint(point);
+  const { width, height } = display.size;
+  const sf = display.scaleFactor;
+  const sources = await desktopCapturer.getSources({
+    types: ['screen'],
+    thumbnailSize: { width: Math.round(width * sf), height: Math.round(height * sf) },
+  });
+  const src = sources.find((s) => s.display_id === String(display.id)) || sources[0];
+  if (!src) return hud('Could not capture the screen');
+  pickerWin = new BrowserWindow({
+    ...display.bounds, frame: false, transparent: false, alwaysOnTop: true, skipTaskbar: true, resizable: false,
+    movable: false, fullscreenable: false, enableLargerThanScreen: true, show: false,
+    webPreferences: { preload: PRELOAD, contextIsolation: true },
+  });
+  pickerWin.setAlwaysOnTop(true, 'screen-saver');
+  pickerWin.loadFile(path.join(RENDERER, 'picker.html'));
+  pickerWin.webContents.once('did-finish-load', () => {
+    pickerWin.webContents.send('capture', { image: src.thumbnail.toDataURL(), scale: sf });
+    pickerWin.setBounds(display.bounds);
+    pickerWin.show();
+    pickerWin.focus();
+  });
+}
+
+function confetti() {
+  hideLauncher();
+  const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  if (confettiWin && !confettiWin.isDestroyed()) confettiWin.close();
+  confettiWin = new BrowserWindow({
+    ...d.bounds, frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true, focusable: false,
+    resizable: false, hasShadow: false, webPreferences: { contextIsolation: true },
+  });
+  confettiWin.setIgnoreMouseEvents(true);
+  confettiWin.setAlwaysOnTop(true, 'screen-saver');
+  confettiWin.loadFile(path.join(RENDERER, 'confetti.html'));
+  confettiWin.showInactive();
+  setTimeout(() => confettiWin && !confettiWin.isDestroyed() && confettiWin.close(), 4500);
+}
+
+// ---------------- hotkeys ----------------
+const DIRECT = /^(wm:|system:)/;
+
+function registerHotkeys() {
+  globalShortcut.unregisterAll();
+  const s = getSettings();
+  const failed = [];
+  try {
+    if (!globalShortcut.register(s.hotkey || 'Alt+Space', toggleLauncher)) failed.push(s.hotkey);
+  } catch {
+    failed.push(s.hotkey);
+  }
+  for (const [id, acc] of Object.entries(s.hotkeys || {})) {
+    if (!acc) continue;
+    try {
+      const ok = globalShortcut.register(acc, () => runHotkey(id));
+      if (!ok) failed.push(acc);
+    } catch {
+      failed.push(acc);
+    }
+  }
+  if (failed.length) console.warn('Hotkeys not registered (in use by another app?):', failed.join(', '));
+  return failed;
+}
+
+async function runHotkey(id) {
+  if (id.startsWith('wm:')) {
+    const fg = native.foreground();
+    const msg = system.layout(fg, id.slice(3));
+    if (typeof msg === 'string') hud(msg);
+    return;
+  }
+  if (id.startsWith('system:')) {
+    const out = await system.commands[id.slice(7)]?.();
+    if (typeof out === 'string') hud(out);
+    return;
+  }
+  if (id === 'pick-color') return pickColor();
+  if (id === 'floating-notes') return toggleNotes();
+  if (id === 'confetti') return confetti();
+  let selection;
+  if (id.startsWith('ai-cmd:')) {
+    prevHwnd = native.foreground();
+    selection = await grabSelection(false);
+  }
+  showLauncher({ command: id, selection });
+}
+
+// ---------------- data collections ----------------
+function collection(name, fallback) {
+  return {
+    list: () => store.load(name, fallback),
+    save(item) {
+      const items = store.load(name, fallback);
+      if (!item.id) item.id = name.slice(0, 2) + '-' + crypto.randomUUID().slice(0, 8);
+      const i = items.findIndex((x) => x.id === item.id);
+      if (i >= 0) items[i] = { ...items[i], ...item };
+      else items.unshift(item);
+      store.save(name, items);
+      return item;
+    },
+    remove(id) {
+      store.save(name, store.load(name, fallback).filter((x) => x.id !== id));
+    },
+    replace(items) {
+      store.save(name, items);
+    },
+  };
+}
+
+const quicklinks = collection('quicklinks', defaults.QUICKLINKS);
+const aiCommands = collection('ai-commands', defaults.AI_COMMANDS);
+const chats = collection('chats', []);
+const notes = collection('notes', [{ id: 'note-1', content: '# Welcome to Floating Notes\n\nJot anything down. Notes save automatically.', updated: Date.now() }]);
+const colors = collection('colors', []);
+
+// ---------------- currency ----------------
+async function currencyRates() {
+  const cached = store.load('currency', null);
+  if (cached && Date.now() - cached.time < 12 * 3600e3) return cached;
+  try {
+    const res = await fetch('https://open.er-api.com/v6/latest/USD');
+    const json = await res.json();
+    if (json && json.rates) {
+      const data = { time: Date.now(), base: 'USD', rates: json.rates };
+      store.save('currency', data);
+      return data;
+    }
+  } catch {}
+  return cached;
+}
+
+// ---------------- IPC method table ----------------
+const methods = {
+  'settings.get': () => publicSettings(),
+  'settings.set': (patch) => setSettings(patch),
+  'settings.export': async () => {
+    const { filePath } = await dialog.showSaveDialog(launcher, { defaultPath: 'flare-settings.json' });
+    if (!filePath) return false;
+    const s = { ...getSettings() };
+    for (const k of SECRET_KEYS) delete s[k];
+    const data = {
+      settings: s, quicklinks: quicklinks.list(), snippets: snippets.list(), aiCommands: aiCommands.list(),
+    };
+    fs.writeFileSync(filePath, JSON.stringify(data, null, 2));
+    return true;
+  },
+  'settings.import': async () => {
+    const { filePaths } = await dialog.showOpenDialog(launcher, { filters: [{ name: 'JSON', extensions: ['json'] }] });
+    if (!filePaths?.[0]) return false;
+    const data = JSON.parse(fs.readFileSync(filePaths[0], 'utf8'));
+    if (data.settings) setSettings(data.settings);
+    if (data.quicklinks) quicklinks.replace(data.quicklinks);
+    if (data.aiCommands) aiCommands.replace(data.aiCommands);
+    if (data.snippets) for (const s of data.snippets) snippets.save(s);
+    return true;
+  },
+  'hotkeys.failed': () => registerHotkeys(),
+
+  'launcher.hide': () => hideLauncher(),
+  'launcher.pin': (v) => (pinnedOpen = !!v),
+  'launcher.paste': (text) => pasteToFront(text),
+  'launcher.copy': (text) => {
+    clipboard.writeText(String(text));
+    return true;
+  },
+  'launcher.hud': (text) => hud(text),
+  'launcher.selection': () => grabSelection(true),
+  'launcher.quit': () => app.quit(),
+  'launcher.relaunch': () => {
+    app.relaunch();
+    app.quit();
+  },
+
+  'apps.list': () => apps.list(),
+  'apps.reindex': async () => {
+    await apps.index();
+    return apps.list();
+  },
+  'apps.open': (id) => {
+    hideLauncher();
+    return apps.open(id);
+  },
+  'apps.openAsAdmin': (id) => {
+    hideLauncher();
+    return apps.openAsAdmin(id);
+  },
+
+  'files.search': (q) => files.search(q),
+  'files.status': () => files.status(),
+  'files.reindex': () => files.index(getSettings().fileRoots),
+  'files.icon': async (p) => {
+    try {
+      return (await app.getFileIcon(p, { size: 'normal' })).toDataURL();
+    } catch {
+      return null;
+    }
+  },
+  'files.stat': (p) => files.stat(p),
+  'files.preview': (p) => files.preview(p),
+  'files.open': (p) => {
+    hideLauncher();
+    return shell.openPath(p);
+  },
+  'files.reveal': (p) => {
+    hideLauncher();
+    shell.showItemInFolder(p);
+  },
+  'files.trash': (p) => shell.trashItem(p),
+  'files.copyFile': (p) => {
+    // CF_HDROP-style copy via PowerShell so Explorer can paste the file
+    require('child_process').execFile('powershell.exe', ['-NoProfile', '-Command', `Set-Clipboard -LiteralPath '${p.replace(/'/g, "''")}'`], { windowsHide: true });
+    return true;
+  },
+
+  'shell.openUrl': (url) => {
+    hideLauncher();
+    return shell.openExternal(url);
+  },
+  'shell.openPath': (p) => {
+    hideLauncher();
+    return shell.openPath(p);
+  },
+
+  'clipboard.list': () => clip.list(),
+  'clipboard.copy': (id) => {
+    const it = clip.get(id);
+    if (it) clip.write(it);
+    return !!it;
+  },
+  'clipboard.paste': async (id, plain) => {
+    const it = clip.get(id);
+    if (!it) return false;
+    await returnToPrevious();
+    clip.write(it, plain);
+    await wait(40);
+    native.paste();
+    return true;
+  },
+  'clipboard.remove': (id) => clip.remove(id),
+  'clipboard.pin': (id) => clip.pin(id),
+  'clipboard.clear': () => clip.clear(),
+
+  'snippets.list': () => snippets.list(),
+  'snippets.save': (s) => snippets.save(s),
+  'snippets.remove': (id) => snippets.remove(id),
+  'snippets.render': (text) => snippets.render(text).text,
+  'snippets.paste': async (id) => {
+    const s = snippets.list().find((x) => x.id === id);
+    if (!s) return false;
+    await returnToPrevious();
+    await snippets.pasteText(s.text);
+    return true;
+  },
+
+  'quicklinks.list': () => quicklinks.list(),
+  'quicklinks.save': (q) => quicklinks.save(q),
+  'quicklinks.remove': (id) => quicklinks.remove(id),
+
+  'aiCommands.list': () => aiCommands.list(),
+  'aiCommands.save': (c) => aiCommands.save(c),
+  'aiCommands.remove': (id) => aiCommands.remove(id),
+  'aiCommands.reset': () => aiCommands.replace(defaults.AI_COMMANDS),
+
+  'chats.list': () => chats.list(),
+  'chats.save': (c) => chats.save(c),
+  'chats.remove': (id) => chats.remove(id),
+
+  'notes.list': () => notes.list(),
+  'notes.save': (n) => {
+    const r = notes.save(n);
+    broadcast('notes-changed');
+    return r;
+  },
+  'notes.remove': (id) => {
+    notes.remove(id);
+    broadcast('notes-changed');
+  },
+  'notes.toggle': () => {
+    hideLauncher();
+    toggleNotes();
+  },
+  'notes.open': (id) => {
+    hideLauncher();
+    store.save('notes-active', id);
+    if (!notesWin || notesWin.isDestroyed()) toggleNotes();
+    else {
+      notesWin.show();
+      notesWin.focus();
+    }
+    broadcast('notes-select', id);
+  },
+  'notes.active': () => store.load('notes-active', null),
+  'notes.setActive': (id) => store.save('notes-active', id),
+  'notes.window': (action) => {
+    if (!notesWin || notesWin.isDestroyed()) return;
+    if (action === 'close') notesWin.hide();
+    if (action === 'pin') {
+      notesWin.setAlwaysOnTop(!notesWin.isAlwaysOnTop());
+      return notesWin.isAlwaysOnTop();
+    }
+    if (action === 'isPinned') return notesWin.isAlwaysOnTop();
+  },
+
+  'colors.list': () => colors.list(),
+  'colors.remove': (id) => colors.remove(id),
+  'colors.pick': () => pickColor(),
+  'colors.picked': (hex) => {
+    if (pickerWin && !pickerWin.isDestroyed()) pickerWin.close();
+    if (!hex) return;
+    if (prevHwnd) native.focus(prevHwnd);
+    clipboard.writeText(hex);
+    colors.save({ hex, time: Date.now() });
+    hud(`Copied ${hex}`);
+  },
+
+  'confetti.show': () => confetti(),
+
+  'ai.stream': (id, opts, sender) => {
+    ai.stream(id, opts, getSettings(), (type, payload) => {
+      if (!sender.isDestroyed()) sender.send('ai:' + type, payload);
+    });
+    return true;
+  },
+  'ai.cancel': (id) => ai.cancel(id),
+  'ai.models': () => ai.models(getSettings()),
+
+  'scripts.list': () => scripts.list(getSettings().scriptsFolder || undefined),
+  'scripts.run': async (file, args, mode) => {
+    if (mode === 'silent') hideLauncher();
+    const res = await scripts.run(file, args);
+    if (mode === 'silent' || mode === 'compact') {
+      const last = (res.out || res.err).trim().split('\n').pop() || (res.code === 0 ? 'Done' : 'Script failed');
+      if (mode === 'compact') hideLauncher();
+      hud(last);
+    }
+    return res;
+  },
+  'scripts.folder': () => {
+    hideLauncher();
+    return shell.openPath(scripts.folder(getSettings().scriptsFolder || undefined));
+  },
+  'scripts.create': (spec) => {
+    const file = scripts.create(spec, getSettings().scriptsFolder || undefined);
+    shell.openPath(file);
+    return file;
+  },
+
+  'system.run': async (name) => {
+    hideLauncher();
+    const out = await system.commands[name]?.();
+    if (typeof out === 'string') hud(out);
+    return out;
+  },
+  'system.layout': async (name) => {
+    hideLauncher();
+    await wait(60);
+    const msg = system.layout(prevHwnd, name);
+    if (typeof msg === 'string') hud(msg);
+  },
+  'system.processes': () => system.processes(),
+  'system.kill': (pid) => system.kill(pid),
+  'system.bookmarks': () => system.bookmarks(),
+  'system.settingsPages': () => system.SETTINGS_PAGES,
+  'system.openSetting': (target) => {
+    hideLauncher();
+    return system.openSetting(target);
+  },
+
+  'windows.list': () => native.listWindows([process.pid]),
+  'windows.focus': async (hwnd) => {
+    hideLauncher();
+    await wait(40);
+    return native.focus(hwnd);
+  },
+  'windows.close': (hwnd) => native.closeWindow(hwnd),
+  'windows.iconFor': async (exe) => {
+    try {
+      return (await app.getFileIcon(exe, { size: 'normal' })).toDataURL();
+    } catch {
+      return null;
+    }
+  },
+
+  'usage.get': () => store.load('usage', {}),
+  'usage.bump': (id) => {
+    const u = store.load('usage', {});
+    const e = u[id] || { count: 0, last: 0 };
+    e.count++;
+    e.last = Date.now();
+    u[id] = e;
+    store.save('usage', u);
+  },
+
+  'currency.rates': () => currencyRates(),
+  'emoji.list': () => {
+    // Segoe UI Emoji on Windows 11 covers Emoji 14; newer ones render as empty boxes.
+    const data = require('emojibase-data/en/data.json');
+    return data
+      .filter((e) => e.group !== 2 && e.group !== undefined && Number(e.version) <= 14)
+      .map((e) => ({ u: e.emoji, l: e.label, t: (e.tags || []).join(' '), g: e.group }));
+  },
+  'platform.info': () => ({ koffi: native.available(), version: app.getVersion() }),
+};
+
+ipcMain.handle('call', async (e, method, args) => {
+  const fn = methods[method];
+  if (!fn) throw new Error('Unknown method ' + method);
+  if (method === 'ai.stream') return fn(args[0], args[1], e.sender);
+  return fn(...args);
+});
+
+// ---------------- tray ----------------
+function createTray() {
+  const img = nativeImage.createFromBuffer(png(32));
+  tray = new Tray(img);
+  tray.setToolTip('Flare — ' + (getSettings().hotkey || 'Alt+Space'));
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Open Flare', click: () => showLauncher() },
+      { label: 'AI Chat', click: () => showLauncher({ command: 'ai-chat' }) },
+      { label: 'Clipboard History', click: () => showLauncher({ command: 'clipboard-history' }) },
+      { label: 'Floating Notes', click: () => toggleNotes() },
+      { type: 'separator' },
+      { label: 'Settings', click: () => showLauncher({ command: 'settings' }) },
+      { label: 'Quit Flare', click: () => app.quit() },
+    ])
+  );
+  tray.on('click', () => showLauncher());
+}
+
+// ---------------- lifecycle ----------------
+app.on('second-instance', () => showLauncher());
+
+app.whenReady().then(async () => {
+  const s = getSettings();
+  nativeTheme.themeSource = s.theme || 'system';
+  try {
+    const iconPath = path.join(__dirname, '..', '..', 'assets', 'icon.png');
+    if (!fs.existsSync(iconPath)) {
+      fs.mkdirSync(path.dirname(iconPath), { recursive: true });
+      fs.writeFileSync(iconPath, png(256));
+    }
+  } catch {}
+
+  createLauncher();
+  createHud();
+  createTray();
+  const failed = registerHotkeys();
+
+  clip.start(getSettings, () => {
+    if (launcher && launcher.isVisible()) launcher.webContents.send('clipboard-changed');
+  });
+  snippets.startExpansion(s.snippetExpansion !== false);
+  winkey.start(s.winKeyOpens !== false, () => setTimeout(toggleLauncher, 10));
+
+  apps.index().then(() => broadcast('apps-changed'));
+  files.index(s.fileRoots);
+  setInterval(() => files.index(getSettings().fileRoots), 15 * 60e3);
+  setInterval(() => apps.index().then(() => broadcast('apps-changed')), 30 * 60e3);
+
+  nativeTheme.on('updated', () => broadcast('theme-changed', nativeTheme.shouldUseDarkColors));
+
+  const first = !store.load('welcomed', false);
+  launcher.webContents.once('did-finish-load', () => {
+    if (first || DEV) {
+      store.save('welcomed', true);
+      showLauncher({ command: first ? 'welcome' : undefined });
+    }
+    if (process.env.FLARE_SMOKE) {
+      pinnedOpen = true;
+      require('./smoke')(launcher, () => showLauncher(), process.env.FLARE_SMOKE).then(() => app.quit());
+      return;
+    }
+    if (failed.length) {
+      new Notification({ title: 'Flare', body: `Couldn't register hotkey(s): ${failed.join(', ')}. Change them in Settings.` }).show();
+    }
+  });
+});
+
+app.on('window-all-closed', (e) => e.preventDefault());
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+  snippets.stop();
+  store.flush();
+});

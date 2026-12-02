@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file:; style-src 'self' 'unsafe-inline' file:; img-src * data: file: blob:; media-src * data: file:; connect-src 'none';" />
+  <title>Flare</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="app">
+    <header class="searchbar">
+      <button id="back" class="back hidden" title="Back (Esc)"></button>
+      <div id="attachments" class="attachments"></div>
+      <input id="search" type="text" autocomplete="off" spellcheck="false" />
+      <div id="accessory" class="accessory"></div>
+    </header>
+    <div id="progress" class="progress hidden"></div>
+    <main id="body" class="body"></main>
+    <footer class="actionbar">
+      <div id="nav-title" class="nav-title"></div>
+      <div id="toast" class="toast hidden"></div>
+      <div class="spacer"></div>
+      <button id="primary-action" class="bar-btn"></button>
+      <span class="divider"></span>
+      <button id="actions-btn" class="bar-btn">Actions <kbd>Ctrl</kbd><kbd>K</kbd></button>
+    </footer>
+    <div id="action-panel" class="action-panel hidden">
+      <div id="action-list" class="action-list"></div>
+      <input id="action-search" placeholder="Search for actions…" />
+    </div>
+    <div id="modal" class="modal hidden"></div>
+  </div>
+
+  <script src="../../node_modules/lucide/dist/umd/lucide.min.js"></script>
+  <script src="../../node_modules/marked/lib/marked.umd.js"></script>
+  <script src="../../node_modules/dompurify/dist/purify.min.js"></script>
+  <script src="../../node_modules/mathjs/lib/browser/math.js"></script>
+  <script src="core.js"></script>
+  <script src="views/root.js"></script>
+  <script src="views/features.js"></script>
+  <script src="views/ai.js"></script>
+  <script src="views/settings.js"></script>
+  <script src="boot.js"></script>
+</body>
+</html>
