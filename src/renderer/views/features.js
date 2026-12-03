@@ -847,5 +847,17 @@
   F.register({ id: 'dictation', title: 'Start Dictation', subtitle: 'Dictation', icon: T('Mic', 'red'), keywords: ['voice', 'speech', 'talk', 'whisper', 'speak', 'type'], run: () => F.call('dictation.toggle') });
   F.register({ id: 'dictation-setup', title: 'Dictation Settings', subtitle: 'Dictation', icon: T('Mic', 'gray'), keywords: ['voice', 'whisper', 'microphone'], run: () => F.push(F.settingsView('dictation')) });
 
+  // ---------- Updates ----------
+  F.register({
+    id: 'check-updates', title: 'Check for Updates', subtitle: 'Flare', icon: T('RefreshCw', 'blue'), keywords: ['update', 'version', 'upgrade', 'new'],
+    run: async () => {
+      const u = await F.call('update.get');
+      if (u.status === 'ready') return F.call('update.install');
+      if (u.status === 'available') return F.call('update.open');
+      F.push(F.settingsView('advanced'));
+      F.call('update.check');
+    },
+  });
+
   F.register({ id: 'quit', title: 'Quit Flare', subtitle: 'Flare', icon: T('Power', 'red'), run: () => F.call('launcher.quit') });
 })();

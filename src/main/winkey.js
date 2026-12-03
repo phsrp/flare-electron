@@ -3,11 +3,13 @@
 // Windows only opens Start when the Win key is pressed and released with nothing in
 // between. As soon as Win goes down we inject an unassigned virtual key (0xE8), so Windows
 // treats it as a combo and keeps Start closed. If Win is then released without any other
-// key or click, we open Flare. Win+E, Win+L, Win+Tab etc. keep working as normal.
+// key or click, we open Flare, or the real Start menu if Win was held down for a while.
+// Win+E, Win+L, Win+Tab etc. keep working as normal.
 const hook = require('./hook');
 const native = require('./native');
 
 const DUMMY_VK = 0xe8;
+const TAP_MS = 450; // released sooner = tap (Flare); held longer = Start menu
 let enabled = false;
 let onTap = () => {};
 let attached = false;
@@ -45,9 +47,12 @@ function attach() {
 
   uIOhook.on('keyup', (e) => {
     if (!isWin(e.keycode)) return;
-    const wasTap = winDown && !combo && Date.now() - downAt < 1500;
+    const alone = winDown && !combo;
+    const held = Date.now() - downAt;
     winDown = false;
-    if (enabled && wasTap) onTap();
+    if (!enabled || !alone) return;
+    if (held < TAP_MS) onTap();
+    else native.combo(native.VK.CONTROL, 0x1b); // Ctrl+Esc opens the real Start menu
   });
 
   uIOhook.on('mousedown', () => {

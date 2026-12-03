@@ -17,6 +17,7 @@ const winshortcuts = require('./winshortcuts');
 const dictation = require('./dictation');
 const ai = require('./ai');
 const mcp = require('./mcp');
+const { createUpdater } = require('./updater');
 const scripts = require('./scripts');
 const system = require('./system');
 const defaults = require('./defaults');
@@ -27,7 +28,7 @@ if (!app.requestSingleInstanceLock()) {
   process.exit(0);
 }
 
-app.setAppUserModelId('app.flare.launcher');
+app.setAppUserModelId('com.phsrp.flare'); // matches the installer's appId so notification clicks work
 const DEV = process.argv.includes('--dev');
 const RENDERER = path.join(__dirname, '..', 'renderer');
 const PRELOAD = path.join(__dirname, '..', 'preload.js');
@@ -145,7 +146,14 @@ function createLauncher() {
     launcher.showInactive();
   });
   launcher.on('blur', () => {
-    if (!pinnedOpen && !DEV && isShown()) hideLauncher();
+    if (pinnedOpen || DEV || !isShown()) return;
+    // Opened from the Win key, Windows sometimes hands focus back to the previous app a moment later.
+    // That isn't you clicking away, so take focus back instead of hiding.
+    if (Date.now() - shownAt < 600) {
+      setTimeout(() => isShown() && !launcher.isFocused() && native.focus(ownHwnd(launcher)), 20);
+      return;
+    }
+    hideLauncher();
   });
   if (DEV) {
     launcher.webContents.on('console-message', (e) => {
@@ -194,6 +202,7 @@ function park() {
   if (launcher.isFocused() && !(prevHwnd && native.focus(prevHwnd))) launcher.blur();
 }
 
+let shownAt = 0;
 let lastCommand = null; // the command the launcher was last opened straight into (for Win+V toggling)
 function showLauncher(payload) {
   if (!launcher) return;
@@ -207,6 +216,7 @@ function showLauncher(payload) {
   const x = Math.round(d.x + (d.width - size.width) / 2);
   const y = Math.round(d.y + d.height * 0.22) + (isGlass() ? GLASS_INSET : 0);
   const wasShown = isShown();
+  if (!wasShown) shownAt = Date.now();
   const midFade = hiding; // reopened while still fading out: fade straight back in, content is still current
   clearInterval(fadeTimer);
   hiding = false;
@@ -846,6 +856,13 @@ const methods = {
     approvals.delete(reqId);
     r?.(!!ok);
   },
+  'update.get': () => updater.get(),
+  'update.check': () => updater.check(),
+  'update.install': () => updater.install(),
+  'update.open': () => {
+    hideLauncher();
+    return shell.openExternal(updater.get().url || updater.releasesUrl);
+  },
   'mcp.check': () => ({ error: applyMcpConfig(), names: mcp.names() }),
   'mcp.test': () => mcp.test(),
   'ai.cancel': (id) => ai.cancel(id),
@@ -928,6 +945,24 @@ const methods = {
   },
   'platform.info': () => ({ koffi: native.available(), version: app.getVersion() }),
 };
+
+// ---------------- updates ----------------
+// Checks GitHub releases on startup. The installed version downloads in the background; a notification
+// says when it's ready (click it, or run "Restart to Update"). Portable/source builds link to the download.
+let notifiedVersion = null;
+const updater = createUpdater((s) => {
+  broadcast('update-state', s);
+  if ((s.status === 'ready' || s.status === 'available') && s.version !== notifiedVersion) {
+    notifiedVersion = s.version;
+    const ready = s.status === 'ready';
+    const n = new Notification({
+      title: ready ? `Flare ${s.version} is ready` : `Flare ${s.version} is out`,
+      body: ready ? 'Click to restart and update now, or it installs the next time Flare quits.' : 'Click to open the download page.',
+    });
+    n.on('click', () => (ready ? updater.install() : shell.openExternal(s.url || updater.releasesUrl)));
+    n.show();
+  }
+});
 
 // ---------------- MCP ----------------
 // @server mentions in the latest user message switch that server's tools on for the request.
@@ -1042,6 +1077,7 @@ app.whenReady().then(async () => {
       require('./smoke')(launcher, () => showLauncher(), process.env.FLARE_SMOKE).then(() => app.quit());
       return;
     }
+    setTimeout(() => updater.check(), 3000);
     if (failed.length) {
       new Notification({ title: 'Flare', body: `Couldn't register hotkey(s): ${failed.join(', ')}. Change them in Settings.` }).show();
     }

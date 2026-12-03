@@ -15,6 +15,29 @@
     ['advanced', 'Advanced', 'Wrench'],
   ];
 
+  // Updates row in Advanced: status text plus the button that fits it.
+  const updateText = (u) =>
+    ({
+      idle: `Version ${u.current}`,
+      checking: `Version ${u.current} · checking…`,
+      latest: `Version ${u.current} · you're up to date`,
+      downloading: `Downloading ${u.version}… ${u.percent || 0}%`,
+      ready: `Version ${u.version} is ready`,
+      available: `Version ${u.version} is out (you have ${u.current})`,
+      error: `Version ${u.current} · couldn't check: ${u.error}`,
+    })[u.status] || `Version ${u.current}`;
+  function showUpdate(u) {
+    const st = document.getElementById('update-status');
+    const btn = document.getElementById('update-btn');
+    if (!st || !btn) return;
+    st.textContent = updateText(u);
+    const [act, label, cls] = u.status === 'ready' ? ['installUpdate', 'Restart Now', 'primary'] : u.status === 'available' ? ['openUpdate', 'Download', 'primary'] : ['checkUpdate', 'Check Now', ''];
+    btn.innerHTML = `<button class="btn ${cls}" data-act="${act}">${label}</button>`;
+    btn.firstChild.disabled = u.status === 'checking' || u.status === 'downloading';
+    btn.firstChild.onclick = () => F.call(act === 'installUpdate' ? 'update.install' : act === 'openUpdate' ? 'update.open' : 'update.check');
+  }
+  F.on('update-state', showUpdate);
+
   F.settingsView = (tab = 'general') => {
     const view = {
       type: 'custom',
@@ -151,6 +174,7 @@
     },
 
     advanced: (s) =>
+      row('Updates', `<span id="update-status" class="muted">Checking…</span> <span id="update-btn"></span>`, 'Flare checks for a new version every time it starts. The installed version downloads it in the background and installs when you restart; the portable version links you to the new download.') +
       row('Extra File Search Folders', `<textarea data-set="fileRoots" data-list="1" rows="3" placeholder="D:\\Projects">${F.esc((s.fileRoots || []).join('\n'))}</textarea>`, 'One folder per line, added to Desktop/Documents/Downloads/Pictures/Videos/Music.') +
       row('Script Commands Folder', input('scriptsFolder', s.scriptsFolder, 'text', 'Default: Flare data folder\\scripts') + ' ' + button('openScripts', 'Open')) +
       row('Index', button('reindex', 'Re-index Apps & Files') + `<span class="muted" id="index-status"></span>`) +
@@ -278,6 +302,9 @@
           .map((x) => (x.ok ? `✅ <b>@${F.esc(x.name)}</b> · ${x.tools.length} tools` : `❌ <b>@${F.esc(x.name)}</b> · ${F.esc(x.error)}`))
           .join('<br>');
       },
+      checkUpdate: () => F.call('update.check'),
+      installUpdate: () => F.call('update.install'),
+      openUpdate: () => F.call('update.open'),
       relaunch: () => F.call('launcher.relaunch'),
       quit: () => F.call('launcher.quit'),
     };
@@ -291,6 +318,7 @@
         const b = ds.querySelector('[data-act]');
         if (b) b.onclick = () => actions.setupDictation();
       });
+    if (body.querySelector('#update-status')) F.call('update.get').then(showUpdate);
     const st = body.querySelector('#index-status');
     if (st) F.call('files.status').then((x) => (st.textContent = ` ${F.data.apps.length} apps · ${x.count.toLocaleString()} files${x.indexing ? ' (indexing…)' : ''}`));
   }

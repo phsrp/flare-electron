@@ -22,6 +22,8 @@ module.exports = async function smoke(launcher, show, outDir) {
 
   await wait(2500);
   show();
+  // FLARE_SMOKE_LOOK=rosepine shoots everything in that theme without glass (page copy only, nothing saved).
+  if (process.env.FLARE_SMOKE_LOOK) await js(`F.settings = { ...F.settings, theme: ${JSON.stringify(process.env.FLARE_SMOKE_LOOK)}, glass: false }; F.applyTheme()`);
   await js('F.popToRoot()');
   await shot('01-root');
   await type('calc');
@@ -77,7 +79,7 @@ module.exports = async function smoke(launcher, show, outDir) {
     await key('Escape');
   }
   if (process.env.FLARE_SMOKE_THEMES) await js(`F.call('settings.get').then((s) => { F.settings = s; F.applyTheme(); F.popToRoot(); })`);
-  const state = await js(`(async () => { const t = performance.now(); const n = (await F.call('emoji.list')).length; return JSON.stringify({apps: F.data.apps.length, cmds: F.allCommands().length, emoji: n, emojiMs: Math.round(performance.now() - t), theme: document.documentElement.dataset.theme, forcedColors: matchMedia('(forced-colors: active)').matches, prefersDark: matchMedia('(prefers-color-scheme: dark)').matches}); })()`);
+  const state = await js(`(async () => { const t = performance.now(); const n = (await F.call('emoji.list')).length; return JSON.stringify({apps: F.data.apps.length, cmds: F.allCommands().length, emoji: n, emojiMs: Math.round(performance.now() - t), theme: document.documentElement.dataset.theme, koffi: (await F.call('platform.info')).koffi, forcedColors: matchMedia('(forced-colors: active)').matches, prefersDark: matchMedia('(prefers-color-scheme: dark)').matches}); })()`);
   const { globalShortcut } = require('electron');
   const altSpace = globalShortcut.isRegistered('Alt+Space');
   fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify({ errors, state, altSpace }, null, 2));
